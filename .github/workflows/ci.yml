@@ -41,6 +41,22 @@ jobs:
           cmp /tmp/interop/src.bin /tmp/interop/back.bin
           cmp /tmp/interop/src.bin /tmp/interop/copy-back.bin
 
+  test-32bit:
+    # The release binaries are musl, whose off_t is always 64 bits. A
+    # build from source on a 32-bit glibc system (e.g. 32-bit Raspberry Pi
+    # OS) has a 32-bit off_t instead, so file offsets past 2 GiB need the
+    # *64 calls there. Running the tests as an i686 glibc build catches
+    # code that forgets that (review V2-01).
+    name: test (32-bit glibc, i686)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-unknown-linux-gnu
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - run: cargo test --locked --target i686-unknown-linux-gnu
+
   fuzz:
     runs-on: ubuntu-latest
     steps:

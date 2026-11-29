@@ -404,10 +404,13 @@ impl Server {
 
         // std's OpenOptions rejects some combinations SFTP allows (e.g.
         // create without write), so call open(2) directly. The umask still
-        // applies, as with any other program the user runs.
+        // applies, as with any other program the user runs. open64, like
+        // std: on 32-bit glibc, plain open refuses files of 2 GiB and more
+        // (EOVERFLOW), as it does not set O_LARGEFILE. On musl and 64-bit
+        // targets the two are the same.
         let cpath = cstring(path)?;
         // SAFETY: cpath is a valid NUL-terminated string.
-        let fd = unsafe { libc::open(cpath.as_ptr(), flags, mode as libc::c_uint) };
+        let fd = unsafe { libc::open64(cpath.as_ptr(), flags, mode as libc::c_uint) };
         if fd < 0 {
             return last_os_error();
         }
@@ -492,7 +495,10 @@ impl Server {
         else {
             return Ok(Err(Status::bad_handle()));
         };
-        let Ok(offset) = libc::off_t::try_from(offset) else {
+        // pread64 and off64_t, not pread and off_t: on 32-bit glibc
+        // targets off_t is 32 bits, which would end every download at
+        // 2 GiB. (std's read_at, used before v0.2.2, calls pread64 too.)
+        let Ok(offset) = libc::off64_t::try_from(offset) else {
             // Beyond any file Linux can hold.
             return Ok(Err(Status::new(SSH_FX_EOF, status_text(SSH_FX_EOF))));
         };
@@ -509,7 +515,7 @@ impl Server {
             // SAFETY: `spare` has room for at least `len` bytes (reserved
             // above) and pread writes at most `len` bytes into it.
             let rc =
-                unsafe { libc::pread(file.as_raw_fd(), spare.as_mut_ptr().cast(), len, offset) };
+                unsafe { libc::pread64(file.as_raw_fd(), spare.as_mut_ptr().cast(), len, offset) };
             if rc >= 0 {
                 break rc as usize;
             }
@@ -541,7 +547,15 @@ impl Server {
         };
         // With O_APPEND, Linux ignores the offset and appends, which is the
         // semantics SSH_FXF_APPEND asks for.
-        file.write_all_at(data, offset)?;
+        if data.is_empty() {
+            // write_all_at returns at once for empty data, so a handle
+            // opened read-only would report success (review V2-02). One
+            // zero-length pwrite lets the kernel check the handle and fail
+            // with EBADF, as OpenSSH's write() of zero bytes does.
+            file.write_at(data, offset)?;
+        } else {
+            file.write_all_at(data, offset)?;
+        }
         *bytes_written += data.len() as u64;
         ok(id)
     }
@@ -585,13 +599,19 @@ impl Server {
             add_entry(&mut out, &mut count, budget, entry, pending);
         }
         if !*dots_sent {
-            // Only on the first READDIR, when nothing is pending yet, so
-            // both tiny entries always fit.
+            // Only on the first READDIR, when nothing is pending yet. Both
+            // tiny entries always fit the real budget, but if ".." does
+            // not (as with a tiny test budget), it becomes the pending
+            // entry and the batch must end, or the next entry would
+            // replace it in `pending` and ".." would be lost (review V2-03).
             *dots_sent = true;
             for dot in [".", ".."] {
+                if full {
+                    break;
+                }
                 if let Ok(m) = fs::symlink_metadata(path.join(dot)) {
                     let encoded = encode_entry(dot.as_bytes(), &m, &mut self.names);
-                    add_entry(&mut out, &mut count, budget, encoded, pending);
+                    full = !add_entry(&mut out, &mut count, budget, encoded, pending);
                 }
             }
         }
@@ -720,10 +740,12 @@ fn file_times(atime: u32, mtime: u32) -> FileTimes {
 fn setstat(path: &Path, attrs: &FileAttrs) -> Result<(), Status> {
     if let Some(size) = attrs.size {
         let cpath = cstring(path)?;
-        let size = libc::off_t::try_from(size)
+        // truncate64 and off64_t for the same reason as in read_data:
+        // 32-bit glibc's off_t cannot hold sizes of 2 GiB and more.
+        let size = libc::off64_t::try_from(size)
             .map_err(|_| Status::new(SSH_FX_FAILURE, "Size out of range"))?;
         // SAFETY: cpath is a valid NUL-terminated string.
-        if unsafe { libc::truncate(cpath.as_ptr(), size) } != 0 {
+        if unsafe { libc::truncate64(cpath.as_ptr(), size) } != 0 {
             return last_os_error();
         }
     }
@@ -845,6 +867,165 @@ mod tests {
         let mut v = (b.len() as u32).to_be_bytes().to_vec();
         v.extend_from_slice(b);
         v
+    }
+
+    #[test]
+    fn reads_and_truncates_past_4_gib() {
+        // Review V2-01: READ used pread with off_t, which is 32 bits on
+        // 32-bit glibc targets, so downloads ended at 2 GiB there; SETSTAT
+        // truncate had the same limit, and OPEN refused such files. CI runs this test as a 32-bit
+        // glibc build (i686), where it failed before the fix. The file is
+        // sparse, so it takes no real disk space.
+        let path = std::env::temp_dir().join(format!("ferrisftp-big-{}", std::process::id()));
+        let far: u64 = (5 << 30) - 4; // past both 2 GiB and 4 GiB
+        {
+            let f = File::create(&path).unwrap();
+            f.write_all_at(b"tail", far).unwrap();
+        }
+        let mut s = initialised();
+        // OPEN itself failed for such files on 32-bit glibc (open without
+        // O_LARGEFILE); open_handle checks for a HANDLE reply.
+        let handle = open_handle(&mut s, &path, SSH_FXF_READ);
+
+        let mut body = string(&handle);
+        body.extend_from_slice(&far.to_be_bytes());
+        body.extend_from_slice(&100u32.to_be_bytes());
+        let reply = request(&mut s, SSH_FXP_READ, 2, &body);
+        assert_eq!(reply[4], SSH_FXP_DATA, "READ at {far} failed");
+        let mut r = Reader::new(&reply[5..]);
+        r.u32().unwrap();
+        assert_eq!(r.string().unwrap(), b"tail");
+
+        // SETSTAT to a size past 4 GiB, by path (truncate64).
+        let size: u64 = (4 << 30) + 123;
+        let mut body = string(path.as_os_str().as_bytes());
+        body.extend_from_slice(&SSH_FILEXFER_ATTR_SIZE.to_be_bytes());
+        body.extend_from_slice(&size.to_be_bytes());
+        let reply = request(&mut s, SSH_FXP_SETSTAT, 3, &body);
+        assert_eq!(&reply[9..13], &SSH_FX_OK.to_be_bytes());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Open `path` with `pflags` on an initialised server; return the handle.
+    fn open_handle(s: &mut Server, path: &std::path::Path, pflags: u32) -> Vec<u8> {
+        let mut open = string(path.as_os_str().as_bytes());
+        open.extend_from_slice(&pflags.to_be_bytes());
+        open.extend_from_slice(&0u32.to_be_bytes()); // no attributes
+        let reply = request(s, SSH_FXP_OPEN, 1, &open);
+        assert_eq!(reply[4], SSH_FXP_HANDLE);
+        let mut r = Reader::new(&reply[5..]);
+        r.u32().unwrap();
+        r.string().unwrap().to_vec()
+    }
+
+    fn initialised() -> Server {
+        let mut s = Server::new();
+        let mut w = Writer::new(SSH_FXP_INIT);
+        w.u32(3);
+        s.process(&w.finish()[4..], &mut Vec::new()).unwrap();
+        s
+    }
+
+    fn counters(s: &mut Server, handle: &[u8]) -> (u64, u64) {
+        match s.handles.get_mut(handle) {
+            Some(Handle::File {
+                bytes_read,
+                bytes_written,
+                ..
+            }) => (*bytes_read, *bytes_written),
+            _ => panic!("not a file handle"),
+        }
+    }
+
+    #[test]
+    fn empty_write_on_read_only_handle_fails() {
+        // Review V2-02: a zero-byte WRITE on a read-only handle returned
+        // OK, because no pwrite was made.
+        let path = std::env::temp_dir().join(format!("ferrisftp-ro-{}", std::process::id()));
+        std::fs::write(&path, b"data").unwrap();
+        let mut s = initialised();
+        let write = |s: &mut Server, handle: &[u8], data: &[u8]| {
+            let mut body = string(handle);
+            body.extend_from_slice(&0u64.to_be_bytes());
+            body.extend_from_slice(&string(data));
+            let reply = request(s, SSH_FXP_WRITE, 2, &body);
+            u32::from_be_bytes(reply[9..13].try_into().unwrap())
+        };
+        let ro = open_handle(&mut s, &path, SSH_FXF_READ);
+        assert_ne!(write(&mut s, &ro, b""), SSH_FX_OK);
+        assert_ne!(write(&mut s, &ro, b"x"), SSH_FX_OK);
+        // Still fine on a handle opened for writing.
+        let rw = open_handle(&mut s, &path, SSH_FXF_WRITE);
+        assert_eq!(write(&mut s, &rw, b""), SSH_FX_OK);
+        assert_eq!(std::fs::read(&path).unwrap(), b"data");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn copy_data_counts_bytes() {
+        // Review V2-02: copy-data did not add to the byte counters that
+        // the close log line reports.
+        let dir = std::env::temp_dir();
+        let src = dir.join(format!("ferrisftp-cnt-src-{}", std::process::id()));
+        let dst = dir.join(format!("ferrisftp-cnt-dst-{}", std::process::id()));
+        std::fs::write(&src, vec![7u8; 300_000]).unwrap();
+        let mut s = initialised();
+        let rh = open_handle(&mut s, &src, SSH_FXF_READ);
+        let wh = open_handle(&mut s, &dst, SSH_FXF_WRITE | SSH_FXF_CREAT);
+        let copy = |s: &mut Server, offset: u64, len: u64| {
+            let mut body = string(b"copy-data");
+            body.extend_from_slice(&string(&rh));
+            body.extend_from_slice(&offset.to_be_bytes());
+            body.extend_from_slice(&len.to_be_bytes());
+            body.extend_from_slice(&string(&wh));
+            body.extend_from_slice(&0u64.to_be_bytes());
+            let reply = request(s, SSH_FXP_EXTENDED, 3, &body);
+            assert_eq!(&reply[9..13], &SSH_FX_OK.to_be_bytes());
+        };
+        copy(&mut s, 1000, 50_000);
+        copy(&mut s, 0, 0); // to the end of the file
+        assert_eq!(counters(&mut s, &rh), (50_000 + 300_000, 0));
+        assert_eq!(counters(&mut s, &wh), (0, 50_000 + 300_000));
+        std::fs::remove_file(src).unwrap();
+        std::fs::remove_file(dst).unwrap();
+    }
+
+    #[test]
+    fn readdir_with_a_tiny_budget_keeps_the_dot_entries() {
+        // Review V2-03: with a budget too small for both "." and "..",
+        // ".." became pending and was then replaced by the next entry.
+        // A one-byte budget puts exactly one entry in every reply.
+        let dir = std::env::temp_dir().join(format!("ferrisftp-dots-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        let mut s = initialised();
+        s.readdir_budget = 1;
+        let reply = request(
+            &mut s,
+            SSH_FXP_OPENDIR,
+            1,
+            &string(dir.as_os_str().as_bytes()),
+        );
+        let mut r = Reader::new(&reply[5..]);
+        r.u32().unwrap();
+        let handle = r.string().unwrap().to_vec();
+        let mut seen = Vec::new();
+        loop {
+            let reply = request(&mut s, SSH_FXP_READDIR, 2, &string(&handle));
+            if reply[4] == SSH_FXP_STATUS {
+                break;
+            }
+            let mut r = Reader::new(&reply[5..]);
+            r.u32().unwrap();
+            assert_eq!(r.u32().unwrap(), 1, "one entry per reply");
+            seen.push(String::from_utf8(r.string().unwrap().to_vec()).unwrap());
+        }
+        seen.sort();
+        assert_eq!(seen, [".", "..", "a", "b", "c"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
