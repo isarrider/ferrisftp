@@ -12,7 +12,8 @@
 #   FILES     entries in the directory-listing test (default 10000)
 #   WORK      scratch directory (default: a new mktemp dir, removed at exit)
 #
-# Needs: sftp (OpenSSH client), GNU time at /usr/bin/time, bc.
+# Needs: sftp (OpenSSH client), GNU time at /usr/bin/time, bc, python3
+# (for the check-file timing; servers without check-file show n/a).
 
 set -euo pipefail
 
@@ -100,4 +101,11 @@ for server in "$@"; do
         printf '%s %d MiB:       %.0f MiB/s (median of %d), peak RSS %s KiB\n' \
             "$op" "$SIZE_MIB" "$(printf '%s\n' "${speeds[@]}" | median)" "$RUNS" "$peak"
     done
+
+    # Server-side SHA-256 (check-file): the whole test file, and 30 MiB
+    # in 4 KiB blocks (7,680 hashes, just within one 256 KiB reply).
+    [ -f "$WORK/blocks.bin" ] || head -c 31457280 "$SRC" > "$WORK/blocks.bin"
+    bench="$(dirname "$0")/checkfile_bench.py"
+    echo "check-file sha256:  $(python3 -I "$bench" "$server" "$SRC") (whole file)"
+    echo "check-file blocks:  $(python3 -I "$bench" "$server" "$WORK/blocks.bin" 4096) (4 KiB blocks)"
 done
