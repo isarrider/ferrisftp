@@ -526,3 +526,27 @@ fn check_file_name_refuses_fifo_without_blocking() {
     let (_, hash) = check_file_reply(&r, false);
     assert_eq!(hash, sha2::Sha256::digest(b"regular").to_vec());
 }
+
+#[test]
+fn users_groups_by_id_reply_stays_within_packet_limit() {
+    // Audit finding F-02: 60,000 x uid 0 ("root", 4 bytes) used to produce
+    // a 480,013-byte reply, almost twice MAX_PACKET_LEN.
+    let mut c = Client::new();
+    let uids: Vec<u8> = 0u32.to_be_bytes().repeat(60_000);
+    let r = c.ext("users-groups-by-id@openssh.com", |w| {
+        w.string(&uids).string(b"");
+    });
+    assert_eq!(r.status(), SSH_FX_FAILURE);
+
+    // A request whose reply fits is still answered.
+    let uids: Vec<u8> = 0u32.to_be_bytes().repeat(10_000);
+    let r = c.ext("users-groups-by-id@openssh.com", |w| {
+        w.string(&uids).string(&0u32.to_be_bytes());
+    });
+    let mut rd = ext_reply(&r);
+    let users = rd.string().unwrap();
+    assert_eq!(users.len(), 10_000 * (4 + 4));
+    // Packet body = type byte + rest; it must not exceed the limit.
+    let packet_body = 1 + r.body.len();
+    assert!(packet_body <= MAX_PACKET_LEN as usize, "{packet_body}");
+}

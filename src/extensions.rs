@@ -81,6 +81,10 @@ enum CheckFileVariant {
     Legacy,
 }
 
+/// Bytes of a users-groups-by-id reply other than the two name lists:
+/// packet length, type and request id.
+const USERS_GROUPS_OVERHEAD: usize = 16;
+
 /// Bytes of a check-file reply other than the hashes: header, request
 /// id, "check-file" for the legacy variant and the algorithm name.
 const CHECK_FILE_OVERHEAD: usize = 64;
@@ -191,12 +195,24 @@ impl Server {
             b"users-groups-by-id@openssh.com" => {
                 let uids = r.string()?;
                 let gids = r.string()?;
-                let mut w = Writer::new(SSH_FXP_EXTENDED_REPLY);
-                w.u32(id);
-                let users = self.packed_names(uids, |c, id| c.user(id).map(str::to_owned))?;
-                let groups = self.packed_names(gids, |c, id| c.group(id).map(str::to_owned))?;
-                w.string(&users).string(&groups);
-                Ok(w.finish())
+                // Each 4-byte id becomes a name of up to 256 bytes, so a
+                // request near the packet limit could ask for a reply many
+                // times larger than any packet may be. Build both lists
+                // against one byte budget and refuse once it runs out
+                // (audit finding F-02).
+                let mut budget = MAX_PACKET_LEN as usize - USERS_GROUPS_OVERHEAD;
+                let users =
+                    self.packed_names(uids, &mut budget, |c, id| c.user(id).map(str::to_owned))?;
+                let groups =
+                    self.packed_names(gids, &mut budget, |c, id| c.group(id).map(str::to_owned))?;
+                match (users, groups) {
+                    (Some(users), Some(groups)) => {
+                        let mut w = Writer::new(SSH_FXP_EXTENDED_REPLY);
+                        w.u32(id).string(&users).string(&groups);
+                        Ok(w.finish())
+                    }
+                    _ => Err(Status::new(SSH_FX_FAILURE, "Reply too large")),
+                }
             }
             b"check-file-name" => {
                 let path = r.string()?;
@@ -253,22 +269,36 @@ impl Server {
 
     /// Resolve a packed list of u32 ids into a packed list of name strings,
     /// using an empty string for ids without a name.
+    ///
+    /// The result's length prefix plus its contents are charged against
+    /// `budget`. Returns `Ok(None)` as soon as the budget would be
+    /// exceeded, before doing further lookups or allocating more.
     fn packed_names(
         &mut self,
         ids: &[u8],
+        budget: &mut usize,
         lookup: impl Fn(&mut sys::NameCache, u32) -> Option<String>,
-    ) -> DecodeResult<Vec<u8>> {
+    ) -> DecodeResult<Option<Vec<u8>>> {
         if ids.len() % 4 != 0 {
             return Err(DecodeError);
         }
+        // The string's own 4-byte length prefix in the reply.
+        let Some(left) = budget.checked_sub(4) else {
+            return Ok(None);
+        };
+        *budget = left;
         let mut r = Reader::new(ids);
         let mut out = Vec::new();
         while r.remaining() > 0 {
             let name = lookup(&mut self.names, r.u32()?).unwrap_or_default();
+            let Some(left) = budget.checked_sub(4 + name.len()) else {
+                return Ok(None);
+            };
+            *budget = left;
             out.extend_from_slice(&(name.len() as u32).to_be_bytes());
             out.extend_from_slice(name.as_bytes());
         }
-        Ok(out)
+        Ok(Some(out))
     }
 
     fn copy_data(
