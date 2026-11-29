@@ -59,6 +59,9 @@ Tested:
   system paths, with every operation showing up in the log. With the
   0.2.0 build, WinSCP's SHA-256 checksum of files on the board was
   checked the same way.
+- **Performance review**: a performance brief for v0.2.0 by Gemini proposed five
+  optimisations; four are in v0.2.2, one was declined (see the
+  [review with our assessment](docs/performance-v0.2.0.md)).
 - **External review**: an independent audit of v0.2.0 by Gemini (manual review of
   all modules, about 16,000 fuzzed packets and 35 targeted probes) found
   no crashes, panics, memory-safety bugs or descriptor leaks, and three
