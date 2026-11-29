@@ -192,7 +192,7 @@ that path (such as `openssh-sftp-server`), its file is moved aside with
 script again updates ferrisftp.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.1  # a specific release
+curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.2  # a specific release
 curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --uninstall       # undo everything
 ```
 
