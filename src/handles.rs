@@ -27,6 +27,9 @@ pub enum Handle {
         entries: ReadDir,
         /// "." and ".." have been returned already.
         dots_sent: bool,
+        /// An already encoded entry that did not fit into the previous
+        /// READDIR reply; it opens the next one.
+        pending: Option<Vec<u8>>,
     },
 }
 
