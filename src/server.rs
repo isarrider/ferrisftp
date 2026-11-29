@@ -596,13 +596,19 @@ impl Server {
             add_entry(&mut out, &mut count, budget, entry, pending);
         }
         if !*dots_sent {
-            // Only on the first READDIR, when nothing is pending yet, so
-            // both tiny entries always fit.
+            // Only on the first READDIR, when nothing is pending yet. Both
+            // tiny entries always fit the real budget, but if ".." does
+            // not (as with a tiny test budget), it becomes the pending
+            // entry and the batch must end, or the next entry would
+            // replace it in `pending` and ".." would be lost (review V2-03).
             *dots_sent = true;
             for dot in [".", ".."] {
+                if full {
+                    break;
+                }
                 if let Ok(m) = fs::symlink_metadata(path.join(dot)) {
                     let encoded = encode_entry(dot.as_bytes(), &m, &mut self.names);
-                    add_entry(&mut out, &mut count, budget, encoded, pending);
+                    full = !add_entry(&mut out, &mut count, budget, encoded, pending);
                 }
             }
         }
@@ -988,6 +994,43 @@ mod tests {
         assert_eq!(counters(&mut s, &wh), (0, 50_000 + 300_000));
         std::fs::remove_file(src).unwrap();
         std::fs::remove_file(dst).unwrap();
+    }
+
+    #[test]
+    fn readdir_with_a_tiny_budget_keeps_the_dot_entries() {
+        // Review V2-03: with a budget too small for both "." and "..",
+        // ".." became pending and was then replaced by the next entry.
+        // A one-byte budget puts exactly one entry in every reply.
+        let dir = std::env::temp_dir().join(format!("ferrisftp-dots-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        let mut s = initialised();
+        s.readdir_budget = 1;
+        let reply = request(
+            &mut s,
+            SSH_FXP_OPENDIR,
+            1,
+            &string(dir.as_os_str().as_bytes()),
+        );
+        let mut r = Reader::new(&reply[5..]);
+        r.u32().unwrap();
+        let handle = r.string().unwrap().to_vec();
+        let mut seen = Vec::new();
+        loop {
+            let reply = request(&mut s, SSH_FXP_READDIR, 2, &string(&handle));
+            if reply[4] == SSH_FXP_STATUS {
+                break;
+            }
+            let mut r = Reader::new(&reply[5..]);
+            r.u32().unwrap();
+            assert_eq!(r.u32().unwrap(), 1, "one entry per reply");
+            seen.push(String::from_utf8(r.string().unwrap().to_vec()).unwrap());
+        }
+        seen.sort();
+        assert_eq!(seen, [".", "..", "a", "b", "c"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
