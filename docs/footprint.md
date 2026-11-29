@@ -33,6 +33,11 @@ cargo build --release
 scripts/footprint.sh target/release/ferrisftp /usr/libexec/gesftpserver /usr/lib/openssh/sftp-server
 ```
 
+To compare versions of ferrisftp (or any servers) with each other on a
+machine whose speed drifts, use
+[`scripts/compare_versions.py`](../scripts/compare_versions.py), which
+interleaves them (see [Over time](#over-time)).
+
 ## Code size
 
 | | Lines of code |
@@ -161,7 +166,7 @@ computer the encryption limit is lower still, roughly tens of MB/s.
 
 ## Performance work in v0.2.2
 
-Three changes from a performance review (a fourth, server-side copy,
+Three changes from a [performance review](performance-v0.2.0.md) (a fourth, server-side copy,
 has [its own section](#server-side-copy)), each measured before and after
 on its own. Local glibc builds on a 2-CPU x86_64 VM (Intel Xeon,
 2.1 GHz, with SHA-NI), files in the page cache; check-file figures are
@@ -243,6 +248,69 @@ the kernel without sharing blocks (same 2-CPU VM, glibc, median of 7):
 
 The binary grew by 704 bytes. Reflinks on Btrfs or XFS were not
 measured here; with them the time no longer depends on the file size.
+
+## Over time
+
+How ferrisftp's performance changed from release to release. Two views,
+because no single machine has measured every release.
+
+**All versions on one machine.** Each version built from its tag with
+`cargo build --release` (glibc) and measured together on a 2-CPU x86_64
+VM (Intel Xeon, 2.1 GHz, with SHA-NI): 1 GiB file, the median of 9
+interleaved rounds of
+[`scripts/compare_versions.py`](../scripts/compare_versions.py), which
+measures every version once per round so that the machine's drift hits
+all of them alike. Peak RSS is from a separate `footprint.sh` run.
+
+| | v0.1.0 | v0.2.0 | v0.2.1 | v0.2.2 |
+|---|---|---|---|---|
+| Download | 1,210 MiB/s | 1,408 MiB/s | **<ins>1,423 MiB/s</ins>** | 1,349 MiB/s |
+| Server CPU per download | 544 ms | 509 ms | 470 ms | **<ins>443 ms</ins>** |
+| Upload | 1,508 MiB/s | **<ins>1,573 MiB/s</ins>** | 1,535 MiB/s | 1,407 MiB/s |
+| Server CPU per upload | 466 ms | 479 ms | 457 ms | **<ins>450 ms</ins>** |
+| Server-side copy (`cp`) | 2,093 MiB/s | 2,065 MiB/s | 2,158 MiB/s | **<ins>2,596 MiB/s</ins>** |
+| Server CPU per copy | 452 ms | 428 ms | 408 ms | **<ins>336 ms</ins>** |
+| Server-side SHA-256, whole file | not offered | 471 MiB/s | 496 MiB/s | **<ins>1,242 MiB/s</ins>** |
+| Server-side SHA-256, 4 KiB blocks | not offered | 349 MiB/s | 338 MiB/s | **<ins>850 MiB/s</ins>** |
+| Peak RSS, 1 GiB download | 3,332 KiB | 3,384 KiB | 3,316 KiB | **<ins>2,804 KiB</ins>** |
+| Binary (glibc build) | **<ins>381 KB</ins>** | 395 KB | 397 KB | 405 KB |
+
+The best value in each row is in bold and underlined.
+
+The VM was heavily loaded during this run, so its CPU times are about
+four times those measured earlier the same day; compare the columns
+with each other, not with other tables. Download and upload speed
+through `sftp -D` is set by the client on the other end of the pipe and
+stays within the noise (differences below about 10 %); what changed is
+the CPU the server needs for it, and the speed of the work it does on
+its own: hashing (2.5 times faster in v0.2.2) and copying.
+
+**The static release binary, as published.** The figures measured by
+CI for each release, on whatever runner GitHub assigned. The runner
+changed between v0.2.0 and v0.2.1, so absolute speeds only compare
+within a pair; the row comparing the static binary with the glibc build
+measured in the same run does not depend on the runner.
+
+| Static `ferrisftp-x86_64` | v0.1.0 | v0.2.0 | v0.2.1 | v0.2.2 |
+|---|---|---|---|---|
+| CI runner | AMD EPYC 7763 | AMD EPYC 7763 | Xeon 6975P-C | Xeon 6975P-C |
+| Download | 1,106 MiB/s | 1,075 MiB/s | 1,573 MiB/s | **<ins>1,863 MiB/s</ins>** |
+| Download, compared with the glibc build | 68 % | 66 % | 84 % | **<ins>99 %</ins>** |
+| Upload | 2,054 MiB/s | 2,008 MiB/s | 2,892 MiB/s | **<ins>2,944 MiB/s</ins>** |
+| Peak RSS, idle | 396 KiB | **<ins>276 KiB</ins>** | 408 KiB | 496 KiB |
+| Peak RSS, 1 GiB download | 1,328 KiB | 1,352 KiB | 1,324 KiB | **<ins>752 KiB</ins>** |
+| Memory per extra session | 60 KiB | 60 KiB | **<ins>56 KiB</ins>** | 60 KiB |
+| `ls -l` of 10,000 files | 0.13 s | 0.13 s | **<ins>0.09 s</ins>** | **<ins>0.09 s</ins>** |
+| Binary | **<ins>496 KB</ins>** | 509 KB | 513 KB | 521 KB |
+
+The best value in each row is in bold and underlined.
+
+The static binary used to download about a third slower than the glibc
+build, because every read was copied three times and musl's `memcpy` is
+simpler than glibc's; v0.2.2 copies once, and the gap is gone. What
+the releases brought, briefly: v0.2.0 server-side hashing, v0.2.1
+robustness fixes, v0.2.2 the [performance work](#performance-work-in-v022)
+from the [performance review](performance-v0.2.0.md).
 
 ## Why it is single-threaded
 

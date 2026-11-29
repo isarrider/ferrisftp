@@ -125,6 +125,20 @@ an SSH connection, so the server itself is measured; transfers use a
 
 The best value in each row is in bold and underlined.
 
+**Over time**, the static release binary as measured by CI for each
+release, plus the server-side work measured for all versions together
+on one machine:
+
+| | v0.1.0 | v0.2.0 | v0.2.1 | v0.2.2 |
+|---|---|---|---|---|
+| Static binary's download, compared with the glibc build | 68 % | 66 % | 84 % | **<ins>99 %</ins>** |
+| Static binary's peak RSS, 1 GiB download | 1.3 MiB | 1.3 MiB | 1.3 MiB | **<ins>0.7 MiB</ins>** |
+| Server-side SHA-256 (one machine) | not offered | 471 MiB/s | 496 MiB/s | **<ins>1,242 MiB/s</ins>** |
+| Server-side copy (one machine) | 2,093 MiB/s | 2,065 MiB/s | 2,158 MiB/s | **<ins>2,596 MiB/s</ins>** |
+
+All figures, and why there are two views:
+[docs/footprint.md, Over time](docs/footprint.md#over-time).
+
 In v0.2.2 the server is 2,230 lines of Rust (without comments, blanks
 and tests). Its dependencies are `libc` and RustCrypto's `sha2`, which
 server-side hashing brought in with v0.2.0.
