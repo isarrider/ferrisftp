@@ -1,6 +1,6 @@
 # Footprint
 
-Size and resource use of ferrisftp [v0.2.1](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.1), compared with Green End SFTP
+Size and resource use of ferrisftp [v0.2.2](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.2), compared with Green End SFTP
 Server (Ubuntu's `gesftpserver` 2) and OpenSSH's `sftp-server` 9.6p1.
 
 ## Test setup
@@ -34,12 +34,12 @@ scripts/footprint.sh target/release/ferrisftp /usr/libexec/gesftpserver /usr/lib
 
 | | Lines of code |
 |---|---|
-| ferrisftp server (no comments, blanks or tests) | 2,125 |
-| Unit tests inside `src/` | 453 |
+| ferrisftp server (no comments, blanks or tests) | 2,163 |
+| Unit tests inside `src/` | 536 |
 | Integration tests (`tests/`) | 1,400 |
 | Fuzz targets (`fuzz/`) | 49 |
 
-76 tests in total, plus two fuzz targets. Runtime dependencies are the
+78 tests in total, plus two fuzz targets. Runtime dependencies are the
 `libc` crate and RustCrypto's `sha2` (for server-side hashing).
 
 | Version | Server code | Tests | Change |
@@ -47,34 +47,35 @@ scripts/footprint.sh target/release/ferrisftp /usr/libexec/gesftpserver /usr/lib
 | v0.1.0 | 1,873 | 63 | first release |
 | v0.2.0 | 2,047 | 70 | server-side hashing (`check-file`) |
 | v0.2.1 | 2,125 | 76 | robustness fixes from the [audit](audit-v0.2.0.md) |
+| v0.2.2 | 2,163 | 78 | faster SHA-256 and reads ([below](#performance-work-in-v022)) |
 
 For comparison, Green End's repository has about 8,000 lines of C,
 though that also includes its own SFTP client used for testing.
 
-Largest modules: `server.rs` (663 lines, all v3 requests),
+Largest modules: `server.rs` (695 lines, all v3 requests),
 `extensions.rs` (428, the OpenSSH extensions and `check-file`), `cli.rs`
 (152) and `log.rs` (130).
 
 ## Binary size
 
 The release binaries are statically linked against musl. Sizes of the
-[v0.2.1](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.1) release binaries, and the change from v0.2.0 (the
-robustness fixes) and from v0.1.0:
+[v0.2.2](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.2) release binaries, and the change from v0.2.1 (mostly
+the SHA-256 code built for speed) and from v0.1.0:
 
-| Release binary | Size | vs. v0.2.0 | vs. v0.1.0 |
+| Release binary | Size | vs. v0.2.1 | vs. v0.1.0 |
 |---|---|---|---|
-| `ferrisftp-armv6l` | 456 KB (456,248 bytes) | +2 KB | +10 KB |
-| `ferrisftp-armv7l` | 417 KB (417,420 bytes) | +1 KB | +10 KB |
-| `ferrisftp-aarch64` | 451 KB (450,720 bytes) | +2 KB | +9 KB |
-| `ferrisftp-x86_64` | 513 KB (512,744 bytes) | +4 KB | +16 KB |
-| `ferrisftp-riscv64` | 435 KB (435,400 bytes) | +1 KB | +9 KB |
+| `ferrisftp-armv6l` | 463 KB (462,736 bytes) | +6 KB | +17 KB |
+| `ferrisftp-armv7l` | 424 KB (423,940 bytes) | +7 KB | +16 KB |
+| `ferrisftp-aarch64` | 457 KB (456,728 bytes) | +6 KB | +15 KB |
+| `ferrisftp-x86_64` | 521 KB (520,936 bytes) | +8 KB | +25 KB |
+| `ferrisftp-riscv64` | 447 KB (446,632 bytes) | +11 KB | +20 KB |
 
 On x86_64, compared with the dynamically linked servers:
 
 | | Size | Links against |
 |---|---|---|
-| ferrisftp v0.2.1 release (static) | 513 KB | nothing |
-| ferrisftp v0.2.1 from source (glibc) | 395 KB | libc, libgcc_s |
+| ferrisftp v0.2.2 release (static) | 521 KB | nothing |
+| ferrisftp v0.2.2 from source (glibc) | 404 KB | libc, libgcc_s |
 | Green End | **<ins>84 KB</ins>** | libc |
 | OpenSSH sftp-server | 88 KB | libc |
 
@@ -97,13 +98,13 @@ Two different measures matter:
   copy in RAM serves every program. Peak RSS is the highest value during
   the session, measured with GNU `time`.
 
-| | ferrisftp v0.2.1 release (static) | ferrisftp v0.2.1 from source (glibc) | Green End | OpenSSH |
+| | ferrisftp v0.2.2 release (static) | ferrisftp v0.2.2 from source (glibc) | Green End | OpenSSH |
 |---|---|---|---|---|
-| Memory per extra session | **<ins>56 KiB</ins>** | 164 KiB | 120 KiB | 128 KiB |
-| Peak RSS, idle | **<ins>408 KiB</ins>** | 2,504 KiB | 2,176 KiB | 2,088 KiB |
-| Peak RSS, `ls -l` of 10,000 files | **<ins>552 KiB</ins>** | 2,768 KiB | 2,428 KiB | 2,088 KiB |
-| Peak RSS, 1 GiB download | **<ins>1,324 KiB</ins>** | 3,168 KiB | 2,484 KiB | 2,872 KiB |
-| Peak RSS, 1 GiB upload | **<ins>784 KiB</ins>** | 2,744 KiB | 2,728 KiB | 2,680 KiB |
+| Memory per extra session | **<ins>60 KiB</ins>** | 168 KiB | 120 KiB | 128 KiB |
+| Peak RSS, idle | **<ins>496 KiB</ins>** | 2,584 KiB | 2,300 KiB | 2,088 KiB |
+| Peak RSS, `ls -l` of 10,000 files | **<ins>416 KiB</ins>** | 2,444 KiB | 2,432 KiB | 2,088 KiB |
+| Peak RSS, 1 GiB download | **<ins>752 KiB</ins>** | 2,704 KiB | 2,560 KiB | 2,868 KiB |
+| Peak RSS, 1 GiB upload | **<ins>876 KiB</ins>** | 2,756 KiB | 4,200 KiB | 2,680 KiB |
 
 The best value in each row is in bold and underlined.
 
@@ -120,10 +121,10 @@ time, packets are capped at 256 KiB, and there are no unbounded queues.
 
 | | Download | Upload |
 |---|---|---|
-| ferrisftp v0.2.1 release (static) | 1,573 MiB/s | 2,892 MiB/s |
-| ferrisftp v0.2.1 from source (glibc) | 1,866 MiB/s | **<ins>2,909 MiB/s</ins>** |
-| Green End | 1,379 MiB/s | 2,217 MiB/s |
-| OpenSSH | **<ins>2,460 MiB/s</ins>** | 2,263 MiB/s |
+| ferrisftp v0.2.2 release (static) | 1,863 MiB/s | **<ins>2,944 MiB/s</ins>** |
+| ferrisftp v0.2.2 from source (glibc) | 1,882 MiB/s | 2,919 MiB/s |
+| Green End | 1,394 MiB/s | 2,188 MiB/s |
+| OpenSSH | **<ins>2,466 MiB/s</ins>** | 2,271 MiB/s |
 
 The best value in each column is in bold and underlined.
 
@@ -131,9 +132,15 @@ The best value in each column is in bold and underlined.
 ferrisftp, 0.06 s built from source, 0.15 s with Green End and 0.07 s
 with OpenSSH.
 
-The static binary's downloads are slower than the glibc build's (about
-16 % in this run, about a third on the AMD runner used for v0.2.0),
-because musl's `memcpy` and `malloc` are simpler than glibc's.
+Up to v0.2.1 the static binary's downloads were clearly slower than the
+glibc build's (1,573 against 1,866 MiB/s on this runner type): every
+read was copied three times, and musl's `memcpy` is simpler than
+glibc's. v0.2.2 copies it once, and the two are level.
+
+Server-side SHA-256 (`check-file`, which only ferrisftp offers) ran at
+1,498 MiB/s for the whole 1 GiB file with the static binary and 1,331
+MiB/s for 30 MiB in 4 KiB blocks; the glibc build at 1,506 and 1,385
+MiB/s.
 
 None of this is visible in practice, because the SSH server's
 encryption is the limit. Each server installed as Dropbear's `sftp`
@@ -148,6 +155,58 @@ chacha20-poly1305, 256 MiB file, median of 3:
 
 The differences are within measurement noise. On a single-board
 computer the encryption limit is lower still, roughly tens of MB/s.
+
+## Performance work in v0.2.2
+
+Three changes from a performance review, each measured before and after
+on its own. Local glibc builds on a 2-CPU x86_64 VM (Intel Xeon,
+2.1 GHz, with SHA-NI), files in the page cache; check-file figures are
+the median of 3 with
+[`scripts/checkfile_bench.py`](../scripts/checkfile_bench.py), which
+`footprint.sh` now runs too. "Before" is the build just before that
+change, so each table shows one change alone.
+
+**SHA-256 built for speed.** The release profile optimises for size
+(`opt-level = "z"`), which made the SHA-256 code almost three times
+slower. The `sha2` crate alone is now built with `opt-level = 3`, for
+6.6 KB more binary. `sha2` picks the CPU's SHA instructions at run time
+(SHA-NI on x86_64, the ARMv8 crypto extensions on ARM) and falls back to
+portable code without them.
+
+| check-file, 256 MiB, whole file | before | after |
+|---|---|---|
+| With SHA instructions (SHA-NI) | 454 MiB/s | **<ins>1,221 MiB/s</ins>** |
+| Portable code (`sha2/force-soft`) | 132 MiB/s | **<ins>256 MiB/s</ins>** |
+
+**Block hashes read in 64 KiB chunks.** With per-block hashes, the file
+was read one block at a time: hashing 2 MB in 256-byte blocks took
+7,815 `pread` calls. It is now always read in 64 KiB chunks and split
+into blocks in memory, which takes 33.
+
+| check-file, per-block hashes | before | after |
+|---|---|---|
+| 2 MB in 256-byte blocks | 352 MiB/s | **<ins>708 MiB/s</ins>** |
+| 30 MiB in 4 KiB blocks | 1,058 MiB/s | **<ins>1,249 MiB/s</ins>** |
+
+**Reads go straight into the reply.** Each `SSH_FXP_READ` copied the
+data three times: into a scratch buffer, into a reply packet, then into
+the output buffer. `pread` now writes into the output buffer directly,
+behind a header whose lengths are filled in afterwards, and the scratch
+buffer is gone.
+
+| 1 GiB download through `sftp -D` | before | after |
+|---|---|---|
+| Server CPU time (median of 8) | 118 ms | **<ins>95 ms</ins>** |
+| Peak RSS | 3.3 MiB | **<ins>2.8 MiB</ins>** |
+
+Download speed itself did not change measurably here: the `sftp` client
+on the other end of the pipe is the limit. It did change for the static
+release binary, where musl's simpler `memcpy` made each extra copy
+expensive: on the CI runner its downloads went from 1,573 to 1,863
+MiB/s and its peak RSS during a download from 1,324 to 752 KiB (see
+[Throughput](#throughput) and [Memory](#memory)). Behind an SSH server the
+limit is encryption anyway (see [Throughput](#throughput)); less CPU
+spent in the SFTP server leaves more for it on a small board.
 
 ## Why it is single-threaded
 
