@@ -8,7 +8,10 @@ Server (Ubuntu's `gesftpserver` 2) and OpenSSH's `sftp-server` 9.6p1.
 - All four servers measured in the same CI run (the "Footprint" step of
   the x86_64 job in `.github/workflows/release.yml`), on a GitHub Actions
   runner: Ubuntu 24.04, x86_64, Intel Xeon 6975P-C, 4 CPUs. Files are in
-  the page cache.
+  the page cache. That run was of the v0.2.2 code before the
+  [server-side copy](#server-side-copy) change, which none of the
+  measured operations use; the binary sizes are those of the v0.2.2
+  release.
 - GitHub assigns different runner hardware from run to run, so absolute
   speeds are only comparable within one table. Earlier versions were
   measured on an AMD EPYC 7763 runner, which explains most of the
@@ -34,12 +37,12 @@ scripts/footprint.sh target/release/ferrisftp /usr/libexec/gesftpserver /usr/lib
 
 | | Lines of code |
 |---|---|
-| ferrisftp server (no comments, blanks or tests) | 2,163 |
+| ferrisftp server (no comments, blanks or tests) | 2,230 |
 | Unit tests inside `src/` | 536 |
-| Integration tests (`tests/`) | 1,400 |
+| Integration tests (`tests/`) | 1,472 |
 | Fuzz targets (`fuzz/`) | 49 |
 
-78 tests in total, plus two fuzz targets. Runtime dependencies are the
+79 tests in total, plus two fuzz targets. Runtime dependencies are the
 `libc` crate and RustCrypto's `sha2` (for server-side hashing).
 
 | Version | Server code | Tests | Change |
@@ -47,13 +50,13 @@ scripts/footprint.sh target/release/ferrisftp /usr/libexec/gesftpserver /usr/lib
 | v0.1.0 | 1,873 | 63 | first release |
 | v0.2.0 | 2,047 | 70 | server-side hashing (`check-file`) |
 | v0.2.1 | 2,125 | 76 | robustness fixes from the [audit](audit-v0.2.0.md) |
-| v0.2.2 | 2,163 | 78 | faster SHA-256 and reads ([below](#performance-work-in-v022)) |
+| v0.2.2 | 2,230 | 79 | faster SHA-256, reads and server-side copy ([below](#performance-work-in-v022)) |
 
 For comparison, Green End's repository has about 8,000 lines of C,
 though that also includes its own SFTP client used for testing.
 
 Largest modules: `server.rs` (695 lines, all v3 requests),
-`extensions.rs` (428, the OpenSSH extensions and `check-file`), `cli.rs`
+`extensions.rs` (495, the OpenSSH extensions and `check-file`), `cli.rs`
 (152) and `log.rs` (130).
 
 ## Binary size
@@ -64,18 +67,18 @@ the SHA-256 code built for speed) and from v0.1.0:
 
 | Release binary | Size | vs. v0.2.1 | vs. v0.1.0 |
 |---|---|---|---|
-| `ferrisftp-armv6l` | 463 KB (462,736 bytes) | +6 KB | +17 KB |
-| `ferrisftp-armv7l` | 424 KB (423,940 bytes) | +7 KB | +16 KB |
-| `ferrisftp-aarch64` | 457 KB (456,728 bytes) | +6 KB | +15 KB |
+| `ferrisftp-armv6l` | 464 KB (463,592 bytes) | +7 KB | +18 KB |
+| `ferrisftp-armv7l` | 425 KB (424,876 bytes) | +7 KB | +17 KB |
+| `ferrisftp-aarch64` | 457 KB (457,384 bytes) | +7 KB | +16 KB |
 | `ferrisftp-x86_64` | 521 KB (520,936 bytes) | +8 KB | +25 KB |
-| `ferrisftp-riscv64` | 447 KB (446,632 bytes) | +11 KB | +20 KB |
+| `ferrisftp-riscv64` | 447 KB (447,072 bytes) | +12 KB | +20 KB |
 
 On x86_64, compared with the dynamically linked servers:
 
 | | Size | Links against |
 |---|---|---|
 | ferrisftp v0.2.2 release (static) | 521 KB | nothing |
-| ferrisftp v0.2.2 from source (glibc) | 404 KB | libc, libgcc_s |
+| ferrisftp v0.2.2 from source (glibc) | 405 KB | libc, libgcc_s |
 | Green End | **<ins>84 KB</ins>** | libc |
 | OpenSSH sftp-server | 88 KB | libc |
 
@@ -158,7 +161,8 @@ computer the encryption limit is lower still, roughly tens of MB/s.
 
 ## Performance work in v0.2.2
 
-Three changes from a performance review, each measured before and after
+Three changes from a performance review (a fourth, server-side copy,
+has [its own section](#server-side-copy)), each measured before and after
 on its own. Local glibc builds on a 2-CPU x86_64 VM (Intel Xeon,
 2.1 GHz, with SHA-NI), files in the page cache; check-file figures are
 the median of 3 with
@@ -208,7 +212,7 @@ MiB/s and its peak RSS during a download from 1,324 to 752 KiB (see
 limit is encryption anyway (see [Throughput](#throughput)); less CPU
 spent in the SFTP server leaves more for it on a small board.
 
-## Server-side copy (after v0.2.2)
+## Server-side copy
 
 `copy-data` (what OpenSSH sftp's `cp` uses) read and wrote the file in
 64 KiB chunks through a buffer allocated for each request. It now asks
