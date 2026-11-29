@@ -1,6 +1,6 @@
 # Footprint
 
-Size and resource use of ferrisftp [v0.2.2](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.2), compared with Green End SFTP
+Size and resource use of ferrisftp [v0.2.3](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.3), compared with Green End SFTP
 Server (Ubuntu's `gesftpserver` 2) and OpenSSH's `sftp-server` 9.6p1.
 
 ## Test setup
@@ -10,8 +10,10 @@ Server (Ubuntu's `gesftpserver` 2) and OpenSSH's `sftp-server` 9.6p1.
   runner: Ubuntu 24.04, x86_64, Intel Xeon 6975P-C, 4 CPUs. Files are in
   the page cache. That run was of the v0.2.2 code before the
   [server-side copy](#server-side-copy) change, which none of the
-  measured operations use; the binary sizes are those of the v0.2.2
-  release.
+  measured operations use. v0.2.3 changes none of them either (its
+  fixes, from the [v0.2.2 review](review-v0.2.2.md), are for 32-bit
+  glibc builds and rare edge cases), so the tables are of v0.2.2; the
+  binary sizes and code size are those of v0.2.3.
 - GitHub assigns different runner hardware from run to run, so absolute
   speeds are only comparable within one table. Earlier versions were
   measured on an AMD EPYC 7763 runner, which explains most of the
@@ -42,12 +44,12 @@ interleaves them (see [Over time](#over-time)).
 
 | | Lines of code |
 |---|---|
-| ferrisftp server (no comments, blanks or tests) | 2,230 |
-| Unit tests inside `src/` | 536 |
+| ferrisftp server (no comments, blanks or tests) | 2,251 |
+| Unit tests inside `src/` | 669 |
 | Integration tests (`tests/`) | 1,472 |
 | Fuzz targets (`fuzz/`) | 49 |
 
-79 tests in total, plus two fuzz targets. Runtime dependencies are the
+83 tests in total, plus two fuzz targets. Runtime dependencies are the
 `libc` crate and RustCrypto's `sha2` (for server-side hashing).
 
 | Version | Server code | Tests | Change |
@@ -56,34 +58,35 @@ interleaves them (see [Over time](#over-time)).
 | v0.2.0 | 2,047 | 70 | server-side hashing (`check-file`) |
 | v0.2.1 | 2,125 | 76 | robustness fixes from the [audit](audit-v0.2.0.md) |
 | v0.2.2 | 2,230 | 79 | faster SHA-256, reads and server-side copy ([below](#performance-work-in-v022)) |
+| v0.2.3 | 2,251 | 83 | fixes from the [v0.2.2 review](review-v0.2.2.md): large files on 32-bit glibc, empty WRITE, copy-data counters |
 
 For comparison, Green End's repository has about 8,000 lines of C,
 though that also includes its own SFTP client used for testing.
 
-Largest modules: `server.rs` (695 lines, all v3 requests),
-`extensions.rs` (495, the OpenSSH extensions and `check-file`), `cli.rs`
+Largest modules: `server.rs` (702 lines, all v3 requests),
+`extensions.rs` (509, the OpenSSH extensions and `check-file`), `cli.rs`
 (152) and `log.rs` (130).
 
 ## Binary size
 
 The release binaries are statically linked against musl. Sizes of the
-[v0.2.2](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.2) release binaries, and the change from v0.2.1 (mostly
-the SHA-256 code built for speed) and from v0.1.0:
+[v0.2.3](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.3) release binaries, and the change from v0.2.2 (the
+review fixes, a few hundred bytes at most) and from v0.1.0:
 
-| Release binary | Size | vs. v0.2.1 | vs. v0.1.0 |
+| Release binary | Size | vs. v0.2.2 | vs. v0.1.0 |
 |---|---|---|---|
-| `ferrisftp-armv6l` | 464 KB (463,592 bytes) | +7 KB | +18 KB |
-| `ferrisftp-armv7l` | 425 KB (424,876 bytes) | +7 KB | +17 KB |
-| `ferrisftp-aarch64` | 457 KB (457,384 bytes) | +7 KB | +16 KB |
-| `ferrisftp-x86_64` | 521 KB (520,936 bytes) | +8 KB | +25 KB |
-| `ferrisftp-riscv64` | 447 KB (447,072 bytes) | +12 KB | +20 KB |
+| `ferrisftp-armv6l` | 464 KB (464,008 bytes) | +416 bytes | +18 KB |
+| `ferrisftp-armv7l` | 426 KB (425,508 bytes) | +632 bytes | +18 KB |
+| `ferrisftp-aarch64` | 457 KB (457,368 bytes) | −16 bytes | +16 KB |
+| `ferrisftp-x86_64` | 521 KB (520,936 bytes) | ±0 | +25 KB |
+| `ferrisftp-riscv64` | 447 KB (447,264 bytes) | +192 bytes | +21 KB |
 
 On x86_64, compared with the dynamically linked servers:
 
 | | Size | Links against |
 |---|---|---|
-| ferrisftp v0.2.2 release (static) | 521 KB | nothing |
-| ferrisftp v0.2.2 from source (glibc) | 405 KB | libc, libgcc_s |
+| ferrisftp v0.2.3 release (static) | 521 KB | nothing |
+| ferrisftp v0.2.3 from source (glibc) | 405 KB | libc, libgcc_s |
 | Green End | **<ins>84 KB</ins>** | libc |
 | OpenSSH sftp-server | 88 KB | libc |
 
@@ -338,7 +341,9 @@ build, because every read was copied three times and musl's `memcpy` is
 simpler than glibc's; v0.2.2 copies once, and the gap is gone. What
 the releases brought, briefly: v0.2.0 server-side hashing, v0.2.1
 robustness fixes, v0.2.2 the [performance work](#performance-work-in-v022)
-from the [performance review](performance-v0.2.0.md).
+from the [performance review](performance-v0.2.0.md), v0.2.3 the fixes
+from the [v0.2.2 review](review-v0.2.2.md). v0.2.3 has no column of its
+own: none of its changes touch what these tables measure.
 
 ## Why it is single-threaded
 

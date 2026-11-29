@@ -11,17 +11,17 @@ The review re-checked the [v0.2.0 audit](audit-v0.2.0.md) findings live
 against the published v0.2.2 binary and found all of them fixed, and
 the [v0.2.2 performance work](performance-v0.2.0.md) clean. It raised one
 portability bug, one consistency gap and two small cleanups. All were
-reproduced and are fixed in
-[PR #31](https://github.com/isarrider/ferrisftp/pull/31), each with a
+reproduced and are fixed in v0.2.3
+([PR #31](https://github.com/isarrider/ferrisftp/pull/31)), each with a
 regression test that fails without its fix.
 
 | | Finding | Review's rating | Our rating | Status |
 |---|---|---|---|---|
-| V2-01 | 32-bit glibc builds from source: files of 2 GiB and more cannot be opened (found while fixing), downloads end at 2 GiB, truncating to 2 GiB or more fails | Medium | 🟡 Medium, only for 32-bit glibc source builds | ✅ fixed |
-| V2-02 | Zero-byte WRITE on a read-only handle reports success | Low | 🟢 Low | ✅ fixed |
-| V2-02 | `copy-data` not counted in the close log's byte totals | Low | 🟢 Low | ✅ fixed |
-| V2-03 | README install example pins v0.2.1 | Hygiene | 🟢 cosmetic | ✅ fixed |
-| V2-03 | READDIR could drop `..` with a budget too small for both dot entries | Hygiene | 🟢 not reachable with the real budget | ✅ fixed |
+| V2-01 | 32-bit glibc builds from source: files of 2 GiB and more cannot be opened (found while fixing), downloads end at 2 GiB, truncating to 2 GiB or more fails | Medium | 🟡 Medium, only for 32-bit glibc source builds | ✅ fixed in v0.2.3 |
+| V2-02 | Zero-byte WRITE on a read-only handle reports success | Low | 🟢 Low | ✅ fixed in v0.2.3 |
+| V2-02 | `copy-data` not counted in the close log's byte totals | Low | 🟢 Low | ✅ fixed in v0.2.3 |
+| V2-03 | README install example pins v0.2.1 | Hygiene | 🟢 cosmetic | ✅ fixed in v0.2.3 |
+| V2-03 | READDIR could drop `..` with a budget too small for both dot entries | Hygiene | 🟢 not reachable with the real budget | ✅ fixed in v0.2.3 |
 
 **The release binaries were never affected by V2-01**: they are built
 against musl, whose `off_t` is always 64 bits. A build from source on a
