@@ -16,7 +16,7 @@ over stdin/stdout. That keeps the code small and the attack surface narrow.
 
 ## Status
 
-Ready for use. [v0.2.1](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.1)
+Ready for use. [v0.2.2](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.2)
 implements everything listed below and has passed every test level,
 including real hardware.
 
@@ -91,34 +91,35 @@ deliberate.
 
 **The release binaries** are static, so they need nothing else on the
 system. Each one is tested in CI under QEMU emulating the oldest CPU it
-supports. Sizes of the [v0.2.1](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.1) release binaries:
+supports. Sizes of the [v0.2.2](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.2) release binaries:
 
-| Binary | Size (v0.2.1) | Tested on |
+| Binary | Size (v0.2.2) | Tested on |
 |---|---|---|
-| `ferrisftp-armv6l` | 456 KB (456,248 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
-| `ferrisftp-armv7l` | 417 KB (417,420 bytes) | Cortex-A7 (Raspberry Pi 2) |
-| `ferrisftp-aarch64` | 451 KB (450,720 bytes) | Cortex-A53 (Raspberry Pi 3) |
-| `ferrisftp-x86_64` | 513 KB (512,744 bytes) | x86_64 |
-| `ferrisftp-riscv64` | 435 KB (435,400 bytes) | RV64GC |
+| `ferrisftp-armv6l` | 463 KB (462,736 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
+| `ferrisftp-armv7l` | 424 KB (423,940 bytes) | Cortex-A7 (Raspberry Pi 2) |
+| `ferrisftp-aarch64` | 457 KB (456,728 bytes) | Cortex-A53 (Raspberry Pi 3) |
+| `ferrisftp-x86_64` | 521 KB (520,936 bytes) | x86_64 |
+| `ferrisftp-riscv64` | 447 KB (446,632 bytes) | RV64GC |
 
 **Compared with Green End and OpenSSH's sftp-server**, all four measured
-on the v0.2.1 code in the same CI run on x86_64 (Intel Xeon 6975P-C,
+on the v0.2.2 code in the same CI run on x86_64 (Intel Xeon 6975P-C,
 4 CPUs). The OpenSSH `sftp` client starts each server directly, without
 an SSH connection, so the server itself is measured; transfers use a
 1 GiB file, median of 5 runs.
 
-| | ferrisftp v0.2.1 release (static) | ferrisftp v0.2.1 from source (glibc) | Green End | OpenSSH |
+| | ferrisftp v0.2.2 release (static) | ferrisftp v0.2.2 from source (glibc) | Green End | OpenSSH |
 |---|---|---|---|---|
-| Binary | 513 KB | 395 KB | **<ins>84 KB</ins>** | 88 KB |
-| Memory per extra session | **<ins>56 KiB</ins>** | 164 KiB | 120 KiB | 128 KiB |
-| Peak RSS, idle | **<ins>0.4 MiB</ins>** | 2.4 MiB | 2.1 MiB | 2.0 MiB |
-| Peak RSS, download / upload | **<ins>1.3 / 0.8 MiB</ins>** | 3.1 / 2.7 MiB | 2.4 / 2.7 MiB | 2.8 / 2.6 MiB |
-| Download / upload | 1,573 / 2,892 MiB/s | 1,866 / **<ins>2,909 MiB/s</ins>** | 1,379 / 2,217 MiB/s | **<ins>2,460</ins>** / 2,263 MiB/s |
+| Binary | 521 KB | 404 KB | **<ins>84 KB</ins>** | 88 KB |
+| Memory per extra session | **<ins>60 KiB</ins>** | 168 KiB | 120 KiB | 128 KiB |
+| Peak RSS, idle | **<ins>0.5 MiB</ins>** | 2.5 MiB | 2.2 MiB | 2.0 MiB |
+| Peak RSS, download / upload | **<ins>0.7 / 0.9 MiB</ins>** | 2.6 / 2.7 MiB | 2.5 / 4.1 MiB | 2.8 / 2.6 MiB |
+| Download / upload | 1,863 / **<ins>2,944 MiB/s</ins>** | 1,882 / 2,919 MiB/s | 1,394 / 2,188 MiB/s | **<ins>2,466</ins>** / 2,271 MiB/s |
 | `ls -l` of 10,000 files | 0.09 s | **<ins>0.06 s</ins>** | 0.15 s | 0.07 s |
+| Server-side SHA-256 | 1,498 MiB/s | **<ins>1,506 MiB/s</ins>** | not offered | not offered |
 
 The best value in each row is in bold and underlined.
 
-In v0.2.1 the server is 2,125 lines of Rust (without comments, blanks
+In v0.2.2 the server is 2,163 lines of Rust (without comments, blanks
 and tests). Its dependencies are `libc` and RustCrypto's `sha2`, which
 server-side hashing brought in with v0.2.0.
 
@@ -134,7 +135,7 @@ What the numbers mean:
   dynamically linked server counts the system's C library, of which one
   copy in RAM serves every program. That is why the glibc builds show
   around 2 MiB idle while the static binary, which carries only the
-  parts of musl it uses, shows 0.4 MiB. Peak RSS is the highest value
+  parts of musl it uses, shows 0.5 MiB. Peak RSS is the highest value
   during the session.
 - **Binary size**: the static binary includes its C library (musl) and
   Rust's standard library; the C servers use the system's shared C
@@ -143,8 +144,10 @@ What the numbers mean:
   Dropbear on a 2-core x86_64 VM, all three servers reached the same
   ~160 MiB/s down and ~110 MiB/s up; on a single-board computer it is
   tens of MB/s. The SFTP server makes no visible difference to transfer
-  speed. (Without SSH, the static binary's downloads are slower than the
-  glibc build's because of musl's simpler `memcpy` and `malloc`.)
+  speed. Since v0.2.2 a download copies the data once instead of three
+  times, which mostly helps the static binary (musl's `memcpy` is
+  simpler than glibc's): without SSH it now downloads as fast as the
+  glibc build.
 
 Methodology, code size details and the measuring script:
 [docs/footprint.md](docs/footprint.md).
@@ -326,6 +329,12 @@ with `sha-256`.
 <img width="400" height="456" alt="image" src="https://github.com/user-attachments/assets/11b84a82-108e-4d24-8f8a-ac9734ffce9d" />
 
 Paramiko's `SFTPFile.check()` works too.
+
+Hashing uses the CPU's SHA instructions where it has them (SHA-NI on
+x86_64, the ARMv8 crypto extensions on ARM) and portable code otherwise;
+on x86_64 that is about 1,200 to 1,500 MiB/s with them and 250 MiB/s
+without, so hashing a file on an SD card is limited by the card, not
+the CPU.
 
 Requests are handled one at a time per session, so while a large file
 is being hashed, that session's other requests wait. Other sessions are
