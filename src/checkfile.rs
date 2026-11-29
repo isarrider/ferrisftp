@@ -88,22 +88,32 @@ pub fn hash_file(
     let mut in_block = 0u64;
     let mut pos = start;
     while pos < end {
-        let mut want = (end - pos).min(buf.len() as u64);
-        if block != 0 {
-            want = want.min(block - in_block);
-        }
-        let n = match file.read_at(&mut buf[..want as usize], pos) {
+        // Always read a full chunk, whatever the block size: with small
+        // blocks, one read per block meant one pread(2) per 256 bytes.
+        let want = (end - pos).min(buf.len() as u64) as usize;
+        let n = match file.read_at(&mut buf[..want], pos) {
             Ok(0) => break, // the file shrank while we were reading it
             Ok(n) => n,
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(e) => return Err(e.into()),
         };
-        hasher.update(&buf[..n]);
         pos += n as u64;
-        in_block += n as u64;
-        if block != 0 && in_block == block {
-            out.extend_from_slice(&std::mem::take(&mut hasher).finalize());
-            in_block = 0;
+        if block == 0 {
+            hasher.update(&buf[..n]);
+            continue;
+        }
+        // Split the chunk at block boundaries in memory; a block may
+        // start in one chunk and end in the next.
+        let mut data = &buf[..n];
+        while !data.is_empty() {
+            let take = (block - in_block).min(data.len() as u64) as usize;
+            hasher.update(&data[..take]);
+            data = &data[take..];
+            in_block += take as u64;
+            if in_block == block {
+                out.extend_from_slice(&hasher.finalize_reset());
+                in_block = 0;
+            }
         }
     }
     // One hash for the whole range (even an empty one), or the last,
@@ -190,6 +200,34 @@ mod tests {
             hash_file(&f, 0, 0, 256, 100),
             Err(Error::TooManyBlocks)
         ));
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn blocks_spanning_read_chunks() {
+        // Blocks that do not divide the 64 KiB read size, and a range not
+        // aligned to anything, so blocks start in one read and end in the
+        // next (performance brief P-03 changed the read pattern).
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 + 3) as u8).collect();
+        let (f, p) = temp_file(&data);
+        for (start, len, block) in [
+            (0u64, 0u64, 256u32),
+            (13, 250_000, 1000),
+            (5, 0, 65_537),
+            (70_000, 100_000, 4096),
+        ] {
+            let end = if len == 0 {
+                data.len()
+            } else {
+                (start + len) as usize
+            };
+            let want: Vec<u8> = data[start as usize..end]
+                .chunks(block as usize)
+                .flat_map(|c| Sha256::digest(c).to_vec())
+                .collect();
+            let got = hash_file(&f, start, len, block, 1 << 20).unwrap();
+            assert_eq!(got, want, "start {start} len {len} block {block}");
+        }
         std::fs::remove_file(p).unwrap();
     }
 
