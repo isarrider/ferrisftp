@@ -40,7 +40,7 @@ Implemented:
 
 Tested:
 
-- **Unit and integration tests**: 78 tests covering every request, the
+- **Unit and integration tests**: 79 tests covering every request, the
   extensions, the command-line options and logging, plus two fuzz
   targets.
 - **Every release binary on its oldest CPU**: CI runs the full test
@@ -98,11 +98,11 @@ supports. Sizes of the [v0.2.2](https://github.com/isarrider/ferrisftp/releases/
 
 | Binary | Size (v0.2.2) | Tested on |
 |---|---|---|
-| `ferrisftp-armv6l` | 463 KB (462,736 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
-| `ferrisftp-armv7l` | 424 KB (423,940 bytes) | Cortex-A7 (Raspberry Pi 2) |
-| `ferrisftp-aarch64` | 457 KB (456,728 bytes) | Cortex-A53 (Raspberry Pi 3) |
+| `ferrisftp-armv6l` | 464 KB (463,592 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
+| `ferrisftp-armv7l` | 425 KB (424,876 bytes) | Cortex-A7 (Raspberry Pi 2) |
+| `ferrisftp-aarch64` | 457 KB (457,384 bytes) | Cortex-A53 (Raspberry Pi 3) |
 | `ferrisftp-x86_64` | 521 KB (520,936 bytes) | x86_64 |
-| `ferrisftp-riscv64` | 447 KB (446,632 bytes) | RV64GC |
+| `ferrisftp-riscv64` | 447 KB (447,072 bytes) | RV64GC |
 
 **Compared with Green End and OpenSSH's sftp-server**, all four measured
 on the v0.2.2 code in the same CI run on x86_64 (Intel Xeon 6975P-C,
@@ -112,7 +112,7 @@ an SSH connection, so the server itself is measured; transfers use a
 
 | | ferrisftp v0.2.2 release (static) | ferrisftp v0.2.2 from source (glibc) | Green End | OpenSSH |
 |---|---|---|---|---|
-| Binary | 521 KB | 404 KB | **<ins>84 KB</ins>** | 88 KB |
+| Binary | 521 KB | 405 KB | **<ins>84 KB</ins>** | 88 KB |
 | Memory per extra session | **<ins>60 KiB</ins>** | 168 KiB | 120 KiB | 128 KiB |
 | Peak RSS, idle | **<ins>0.5 MiB</ins>** | 2.5 MiB | 2.2 MiB | 2.0 MiB |
 | Peak RSS, download / upload | **<ins>0.7 / 0.9 MiB</ins>** | 2.6 / 2.7 MiB | 2.5 / 4.1 MiB | 2.8 / 2.6 MiB |
@@ -122,7 +122,7 @@ an SSH connection, so the server itself is measured; transfers use a
 
 The best value in each row is in bold and underlined.
 
-In v0.2.2 the server is 2,163 lines of Rust (without comments, blanks
+In v0.2.2 the server is 2,230 lines of Rust (without comments, blanks
 and tests). Its dependencies are `libc` and RustCrypto's `sha2`, which
 server-side hashing brought in with v0.2.0.
 
