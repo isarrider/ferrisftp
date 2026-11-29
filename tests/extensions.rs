@@ -335,6 +335,95 @@ fn copy_data() {
 }
 
 #[test]
+fn copy_data_kernel_copy_and_fallbacks() {
+    // Performance brief P-05: copy-data uses copy_file_range(2) and falls
+    // back to copying by hand where the kernel cannot. Each case checks
+    // the bytes, whichever path was taken.
+    let t = TempDir::new();
+    let src: Vec<u8> = (0..3_000_000u32).map(|i| (i * 7 + i / 251) as u8).collect();
+    fs::write(t.path("src"), &src).unwrap();
+    let mut c = Client::new();
+    let rh = c
+        .open(&t.path("src"), SSH_FXF_READ, FileAttrs::default())
+        .handle();
+
+    // Many 64 KiB chunks' worth, nothing aligned, into the middle of a
+    // file (the kernel path on ext4, tmpfs, Btrfs, XFS).
+    let wh = c
+        .open(
+            &t.path("dst"),
+            SSH_FXF_WRITE | SSH_FXF_CREAT,
+            FileAttrs::default(),
+        )
+        .handle();
+    let r = c.ext("copy-data", |w| {
+        w.string(&rh)
+            .u64(12_345)
+            .u64(2_500_001)
+            .string(&wh)
+            .u64(777);
+    });
+    assert_eq!(r.status(), SSH_FX_OK);
+    let dst = fs::read(t.path("dst")).unwrap();
+    assert_eq!(dst.len(), 777 + 2_500_001);
+    assert!(dst[..777].iter().all(|&b| b == 0));
+    assert_eq!(&dst[777..], &src[12_345..12_345 + 2_500_001]);
+
+    // A range past the end of the source copies what is there.
+    let r = c.ext("copy-data", |w| {
+        w.string(&rh)
+            .u64(2_999_000)
+            .u64(1_000_000)
+            .string(&wh)
+            .u64(0);
+    });
+    assert_eq!(r.status(), SSH_FX_OK);
+    assert_eq!(&fs::read(t.path("dst")).unwrap()[..1000], &src[2_999_000..]);
+
+    // Opened for appending: copy_file_range refuses such files, and the
+    // data must land at the end whatever write offset is given.
+    fs::write(t.path("log"), b"head").unwrap();
+    let ah = c
+        .open(
+            &t.path("log"),
+            SSH_FXF_WRITE | SSH_FXF_APPEND,
+            FileAttrs::default(),
+        )
+        .handle();
+    let r = c.ext("copy-data", |w| {
+        w.string(&rh).u64(0).u64(100_000).string(&ah).u64(0);
+    });
+    assert_eq!(r.status(), SSH_FX_OK);
+    let log = fs::read(t.path("log")).unwrap();
+    assert_eq!(&log[..4], b"head");
+    assert_eq!(&log[4..], &src[..100_000]);
+
+    // A /proc file reports size 0; old kernels' copy_file_range copied
+    // nothing from such files to other file systems without an error.
+    let want = fs::read("/proc/version").unwrap();
+    let ph = c
+        .open(
+            Path::new("/proc/version"),
+            SSH_FXF_READ,
+            FileAttrs::default(),
+        )
+        .handle();
+    let r = c.ext("copy-data", |w| {
+        w.string(&ph).u64(0).u64(0).string(&wh).u64(0);
+    });
+    assert_eq!(r.status(), SSH_FX_OK);
+    assert_eq!(&fs::read(t.path("dst")).unwrap()[..want.len()], &want[..]);
+
+    // A real error is reported, not papered over by the fallback: the
+    // source handle is write-only.
+    let r = c.ext("copy-data", |w| {
+        w.string(&wh).u64(0).u64(10).string(&ah).u64(0);
+    });
+    assert_ne!(r.status(), SSH_FX_OK);
+    assert_eq!(fs::read(t.path("log")).unwrap().len(), 4 + 100_000);
+}
+
+#[test]
 fn users_groups_by_id() {
     let mut c = Client::new();
     let mut uids = Vec::new();

@@ -208,6 +208,38 @@ MiB/s and its peak RSS during a download from 1,324 to 752 KiB (see
 limit is encryption anyway (see [Throughput](#throughput)); less CPU
 spent in the SFTP server leaves more for it on a small board.
 
+## Server-side copy (after v0.2.2)
+
+`copy-data` (what OpenSSH sftp's `cp` uses) read and wrote the file in
+64 KiB chunks through a buffer allocated for each request. It now asks
+the kernel to copy with `copy_file_range(2)`, so the data no longer
+passes through the server's memory, Btrfs and XFS share the blocks
+instead of copying them (a reflink, near-instant whatever the size),
+and NFS copies on the file server.
+
+Where the kernel cannot copy, the server copies by hand as before,
+continuing from where the kernel stopped:
+
+| Case | Why the kernel copy fails |
+|---|---|
+| Kernel before 4.5, or a seccomp filter | no `copy_file_range` (ENOSYS, EPERM) |
+| Source and destination on different file systems | refused before Linux 5.3 and again from 5.19 (EXDEV) |
+| Some FUSE and virtual file systems | not supported (EOPNOTSUPP, EINVAL) |
+| Destination opened for appending | refused by the kernel; by hand, the data lands at the end as the client asked |
+| `/proc` and `/sys` files on Linux 5.3 to 5.11 | the kernel reports 0 bytes copied without an error, so a first call that copies nothing is redone by hand |
+
+Measured with `sftp`'s `cp` of a 1 GiB file on ext4, which copies in
+the kernel without sharing blocks (same 2-CPU VM, glibc, median of 7):
+
+| 1 GiB `cp` on ext4 | before | after |
+|---|---|---|
+| Time | 0.125 s | **<ins>0.102 s</ins>** |
+| Server CPU time | 100 ms | **<ins>77 ms</ins>** |
+| Peak RSS | 2,572 KiB | **<ins>2,496 KiB</ins>** |
+
+The binary grew by 704 bytes. Reflinks on Btrfs or XFS were not
+measured here; with them the time no longer depends on the file size.
+
 ## Why it is single-threaded
 
 A threaded version (reader, executor and writer threads) was built and

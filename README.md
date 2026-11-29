@@ -27,6 +27,9 @@ Implemented:
 - OpenSSH extensions: `posix-rename`, `statvfs`, `fstatvfs`, `hardlink`,
   `fsync`, `lsetstat`, `limits`, `expand-path`, `copy-data`,
   `home-directory`, `users-groups-by-id`
+- Server-side copy (`copy-data`, used by OpenSSH sftp's `cp`): the
+  file is copied by the kernel without crossing the network, instantly
+  on file systems that can share blocks (Btrfs, XFS)
 - Server-side hashing (`check-file`) with SHA-256, used by WinSCP's
   checksum feature (since v0.2.0, see
   [Server-side hashing](#server-side-hashing))
