@@ -125,16 +125,16 @@ an SSH connection, so the server itself is measured; transfers use a
 
 The best value in each row is in bold and underlined.
 
-**Over time**, the static release binary as measured by CI for each
-release, plus the server-side work measured for all versions together
-on one machine:
+**Over time**: the static release binary as measured by CI for each
+release, and all release binaries measured together on one machine:
 
-| | v0.1.0 | v0.2.0 | v0.2.1 | v0.2.2 |
+| Static release binary | v0.1.0 | v0.2.0 | v0.2.1 | v0.2.2 |
 |---|---|---|---|---|
-| Static binary's download, compared with the glibc build | 68 % | 66 % | 84 % | **<ins>99 %</ins>** |
-| Static binary's peak RSS, 1 GiB download | 1.3 MiB | 1.3 MiB | 1.3 MiB | **<ins>0.7 MiB</ins>** |
-| Server-side SHA-256 (one machine) | not offered | 471 MiB/s | 496 MiB/s | **<ins>1,242 MiB/s</ins>** |
-| Server-side copy (one machine) | 2,093 MiB/s | 2,065 MiB/s | 2,158 MiB/s | **<ins>2,596 MiB/s</ins>** |
+| Download, compared with the glibc build (CI) | 68 % | 66 % | 84 % | **<ins>99 %</ins>** |
+| Peak RSS, 1 GiB download (CI) | 1.3 MiB | 1.3 MiB | 1.3 MiB | **<ins>0.7 MiB</ins>** |
+| Server CPU per 1 GiB download (one machine) | 806 ms | 724 ms | 748 ms | **<ins>374 ms</ins>** |
+| Server-side SHA-256 (one machine) | not offered | 707 MiB/s | 827 MiB/s | **<ins>1,283 MiB/s</ins>** |
+| Server-side copy (one machine) | 2,242 MiB/s | 2,246 MiB/s | 2,326 MiB/s | **<ins>2,459 MiB/s</ins>** |
 
 All figures, and why there are two views:
 [docs/footprint.md, Over time](docs/footprint.md#over-time).
