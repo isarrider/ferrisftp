@@ -341,6 +341,7 @@ impl Server {
         let Some(Handle::File {
             file: dst,
             path: dst_path,
+            bytes_written,
             ..
         }) = self.handles.get_mut(write_handle)
         else {
@@ -353,38 +354,57 @@ impl Server {
         );
 
         let (mut src_pos, mut dst_pos) = (read_offset, write_offset);
-        // Let the kernel copy (performance brief P-05): no round trip
-        // through our memory, and file systems that can share blocks
-        // (Btrfs, XFS) or copy on the server (NFS) do so. Where the kernel
-        // cannot, fall back to reading and writing from where it stopped.
-        if !is_append_only(dst) {
-            match kernel_copy(&src, dst, &mut src_pos, &mut dst_pos, read_end) {
-                Ok(()) => return Ok(()),
-                Err(e) if kernel_copy_unsupported(&e) => {
-                    crate::log_debug!(
-                        "copy-data: copy_file_range unavailable ({e}), copying by hand"
-                    );
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
+        let result = copy_range(&src, dst, &mut src_pos, &mut dst_pos, read_end);
 
-        // Allocated only here, so the usual case needs no buffer at all.
-        let mut buf = vec![0u8; COPY_CHUNK];
-        while src_pos < read_end {
-            let want = (read_end - src_pos).min(COPY_CHUNK as u64) as usize;
-            let n = match src.read_at(&mut buf[..want], src_pos) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e.into()),
-            };
-            dst.write_all_at(&buf[..n], dst_pos)?;
-            src_pos += n as u64;
-            dst_pos += n as u64;
+        // Count the copy in both handles' totals, which the close log line
+        // reports (review V2-02); also what was copied before an error.
+        let copied = src_pos - read_offset;
+        *bytes_written += copied;
+        if let Some(Handle::File { bytes_read, .. }) = self.handles.get_mut(read_handle) {
+            *bytes_read += copied;
         }
-        Ok(())
+        result
     }
+}
+
+/// Copy from `*src_pos` up to `end` (or the end of `src`) to `dst` at
+/// `*dst_pos`, advancing both positions by what was copied.
+fn copy_range(
+    src: &File,
+    dst: &File,
+    src_pos: &mut u64,
+    dst_pos: &mut u64,
+    end: u64,
+) -> Result<(), Status> {
+    // Let the kernel copy (performance brief P-05): no round trip through
+    // our memory, and file systems that can share blocks (Btrfs, XFS) or
+    // copy on the server (NFS) do so. Where the kernel cannot, fall back
+    // to reading and writing from where it stopped.
+    if !is_append_only(dst) {
+        match kernel_copy(src, dst, src_pos, dst_pos, end) {
+            Ok(()) => return Ok(()),
+            Err(e) if kernel_copy_unsupported(&e) => {
+                crate::log_debug!("copy-data: copy_file_range unavailable ({e}), copying by hand");
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+
+    // Allocated only here, so the usual case needs no buffer at all.
+    let mut buf = vec![0u8; COPY_CHUNK];
+    while *src_pos < end {
+        let want = (end - *src_pos).min(COPY_CHUNK as u64) as usize;
+        let n = match src.read_at(&mut buf[..want], *src_pos) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
+        dst.write_all_at(&buf[..n], *dst_pos)?;
+        *src_pos += n as u64;
+        *dst_pos += n as u64;
+    }
+    Ok(())
 }
 
 /// Largest amount asked of one copy_file_range call. The kernel copies at

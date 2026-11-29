@@ -926,6 +926,17 @@ mod tests {
         s
     }
 
+    fn counters(s: &mut Server, handle: &[u8]) -> (u64, u64) {
+        match s.handles.get_mut(handle) {
+            Some(Handle::File {
+                bytes_read,
+                bytes_written,
+                ..
+            }) => (*bytes_read, *bytes_written),
+            _ => panic!("not a file handle"),
+        }
+    }
+
     #[test]
     fn empty_write_on_read_only_handle_fails() {
         // Review V2-02: a zero-byte WRITE on a read-only handle returned
@@ -948,6 +959,35 @@ mod tests {
         assert_eq!(write(&mut s, &rw, b""), SSH_FX_OK);
         assert_eq!(std::fs::read(&path).unwrap(), b"data");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn copy_data_counts_bytes() {
+        // Review V2-02: copy-data did not add to the byte counters that
+        // the close log line reports.
+        let dir = std::env::temp_dir();
+        let src = dir.join(format!("ferrisftp-cnt-src-{}", std::process::id()));
+        let dst = dir.join(format!("ferrisftp-cnt-dst-{}", std::process::id()));
+        std::fs::write(&src, vec![7u8; 300_000]).unwrap();
+        let mut s = initialised();
+        let rh = open_handle(&mut s, &src, SSH_FXF_READ);
+        let wh = open_handle(&mut s, &dst, SSH_FXF_WRITE | SSH_FXF_CREAT);
+        let copy = |s: &mut Server, offset: u64, len: u64| {
+            let mut body = string(b"copy-data");
+            body.extend_from_slice(&string(&rh));
+            body.extend_from_slice(&offset.to_be_bytes());
+            body.extend_from_slice(&len.to_be_bytes());
+            body.extend_from_slice(&string(&wh));
+            body.extend_from_slice(&0u64.to_be_bytes());
+            let reply = request(s, SSH_FXP_EXTENDED, 3, &body);
+            assert_eq!(&reply[9..13], &SSH_FX_OK.to_be_bytes());
+        };
+        copy(&mut s, 1000, 50_000);
+        copy(&mut s, 0, 0); // to the end of the file
+        assert_eq!(counters(&mut s, &rh), (50_000 + 300_000, 0));
+        assert_eq!(counters(&mut s, &wh), (0, 50_000 + 300_000));
+        std::fs::remove_file(src).unwrap();
+        std::fs::remove_file(dst).unwrap();
     }
 
     #[test]
