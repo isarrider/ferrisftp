@@ -59,7 +59,8 @@ Tested:
 - **External review**: an independent audit of v0.2.0 by Gemini (manual review of
   all modules, about 16,000 fuzzed packets and 35 targeted probes) found
   no crashes, panics, memory-safety bugs or descriptor leaks, and three
-  robustness issues, fixed after v0.2.0 (see [Robustness](#robustness)).
+  robustness issues, fixed after v0.2.0 (see [Robustness](#robustness)
+  and the [audit with our assessment](docs/audit-v0.2.0.md)).
 
 ### Robustness
 
@@ -73,6 +74,9 @@ them. They are fixed after v0.2.0:
 | `users-groups-by-id` with tens of thousands of ids | reply up to 2.3 MiB, past the 256 KiB packet limit; the session's name cache grew without bound | "Reply too large"; cache capped at 1,024 entries |
 | `check-file-handle` on an empty file opened write-only | hash of zero bytes | "Handle not open for reading" |
 | Directory listings with very long names (FUSE allows 1,024 bytes) | 100 entries per reply regardless of size | replies split by size; entries carried over, none lost |
+
+Details, ratings and the original report:
+[docs/audit-v0.2.0.md](docs/audit-v0.2.0.md).
 
 Every reply is now at most 256 KiB, the limit advertised in
 `limits@openssh.com`: handlers bound their own replies, and a final
