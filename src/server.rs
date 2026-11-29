@@ -544,7 +544,15 @@ impl Server {
         };
         // With O_APPEND, Linux ignores the offset and appends, which is the
         // semantics SSH_FXF_APPEND asks for.
-        file.write_all_at(data, offset)?;
+        if data.is_empty() {
+            // write_all_at returns at once for empty data, so a handle
+            // opened read-only would report success (review V2-02). One
+            // zero-length pwrite lets the kernel check the handle and fail
+            // with EBADF, as OpenSSH's write() of zero bytes does.
+            file.write_at(data, offset)?;
+        } else {
+            file.write_all_at(data, offset)?;
+        }
         *bytes_written += data.len() as u64;
         ok(id)
     }
@@ -895,6 +903,50 @@ mod tests {
         let reply = request(&mut s, SSH_FXP_SETSTAT, 3, &body);
         assert_eq!(&reply[9..13], &SSH_FX_OK.to_be_bytes());
         assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Open `path` with `pflags` on an initialised server; return the handle.
+    fn open_handle(s: &mut Server, path: &std::path::Path, pflags: u32) -> Vec<u8> {
+        let mut open = string(path.as_os_str().as_bytes());
+        open.extend_from_slice(&pflags.to_be_bytes());
+        open.extend_from_slice(&0u32.to_be_bytes()); // no attributes
+        let reply = request(s, SSH_FXP_OPEN, 1, &open);
+        assert_eq!(reply[4], SSH_FXP_HANDLE);
+        let mut r = Reader::new(&reply[5..]);
+        r.u32().unwrap();
+        r.string().unwrap().to_vec()
+    }
+
+    fn initialised() -> Server {
+        let mut s = Server::new();
+        let mut w = Writer::new(SSH_FXP_INIT);
+        w.u32(3);
+        s.process(&w.finish()[4..], &mut Vec::new()).unwrap();
+        s
+    }
+
+    #[test]
+    fn empty_write_on_read_only_handle_fails() {
+        // Review V2-02: a zero-byte WRITE on a read-only handle returned
+        // OK, because no pwrite was made.
+        let path = std::env::temp_dir().join(format!("ferrisftp-ro-{}", std::process::id()));
+        std::fs::write(&path, b"data").unwrap();
+        let mut s = initialised();
+        let write = |s: &mut Server, handle: &[u8], data: &[u8]| {
+            let mut body = string(handle);
+            body.extend_from_slice(&0u64.to_be_bytes());
+            body.extend_from_slice(&string(data));
+            let reply = request(s, SSH_FXP_WRITE, 2, &body);
+            u32::from_be_bytes(reply[9..13].try_into().unwrap())
+        };
+        let ro = open_handle(&mut s, &path, SSH_FXF_READ);
+        assert_ne!(write(&mut s, &ro, b""), SSH_FX_OK);
+        assert_ne!(write(&mut s, &ro, b"x"), SSH_FX_OK);
+        // Still fine on a handle opened for writing.
+        let rw = open_handle(&mut s, &path, SSH_FXF_WRITE);
+        assert_eq!(write(&mut s, &rw, b""), SSH_FX_OK);
+        assert_eq!(std::fs::read(&path).unwrap(), b"data");
         std::fs::remove_file(path).unwrap();
     }
 
