@@ -352,8 +352,25 @@ impl Server {
             Quoted(dst_path.as_os_str().as_bytes())
         );
 
-        let mut buf = vec![0u8; COPY_CHUNK];
         let (mut src_pos, mut dst_pos) = (read_offset, write_offset);
+        // Let the kernel copy (performance brief P-05): no round trip
+        // through our memory, and file systems that can share blocks
+        // (Btrfs, XFS) or copy on the server (NFS) do so. Where the kernel
+        // cannot, fall back to reading and writing from where it stopped.
+        if !is_append_only(dst) {
+            match kernel_copy(&src, dst, &mut src_pos, &mut dst_pos, read_end) {
+                Ok(()) => return Ok(()),
+                Err(e) if kernel_copy_unsupported(&e) => {
+                    crate::log_debug!(
+                        "copy-data: copy_file_range unavailable ({e}), copying by hand"
+                    );
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+
+        // Allocated only here, so the usual case needs no buffer at all.
+        let mut buf = vec![0u8; COPY_CHUNK];
         while src_pos < read_end {
             let want = (read_end - src_pos).min(COPY_CHUNK as u64) as usize;
             let n = match src.read_at(&mut buf[..want], src_pos) {
@@ -368,6 +385,94 @@ impl Server {
         }
         Ok(())
     }
+}
+
+/// Largest amount asked of one copy_file_range call. The kernel copies at
+/// most about 2 GiB per call anyway; a smaller step keeps a huge request
+/// from holding the session in one uninterruptible call for long.
+const KERNEL_COPY_STEP: u64 = 1 << 30;
+
+/// Whether `file` was opened with `O_APPEND` (SSH_FXF_APPEND).
+/// copy_file_range refuses such files, and writing them by hand gives the
+/// append semantics the client asked for when it opened the file.
+fn is_append_only(file: &File) -> bool {
+    // SAFETY: F_GETFL only reads the descriptor's flags.
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    flags >= 0 && flags & libc::O_APPEND != 0
+}
+
+/// Copy from `*src_pos` up to `end` (or the end of the source file) with
+/// copy_file_range(2), advancing both positions by what was copied, so a
+/// failure can be continued by hand from there.
+///
+/// If the very first call copies nothing, this reports EOPNOTSUPP rather
+/// than success: Linux 5.3 to 5.11 return 0 for files whose size is not
+/// known in advance, such as those in /proc and /sys, copied to another
+/// file system, which would silently produce an empty copy. Copying by
+/// hand then finds out whether the source really is at its end.
+fn kernel_copy(
+    src: &File,
+    dst: &File,
+    src_pos: &mut u64,
+    dst_pos: &mut u64,
+    end: u64,
+) -> std::io::Result<()> {
+    let start = *src_pos;
+    while *src_pos < end {
+        let want = (end - *src_pos).min(KERNEL_COPY_STEP) as usize;
+        // Offsets beyond i64 are past any file Linux can hold.
+        let (Ok(mut off_in), Ok(mut off_out)) = (
+            libc::loff_t::try_from(*src_pos),
+            libc::loff_t::try_from(*dst_pos),
+        ) else {
+            return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
+        };
+        // The raw system call rather than the libc wrapper: older musl
+        // and glibc versions lack the wrapper on some targets, and the
+        // call is the same everywhere.
+        // SAFETY: both descriptors are open for the duration of the call,
+        // and the kernel only writes the two offsets we pass pointers to.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_copy_file_range,
+                src.as_raw_fd(),
+                &mut off_in as *mut libc::loff_t,
+                dst.as_raw_fd(),
+                &mut off_out as *mut libc::loff_t,
+                want,
+                0u32,
+            )
+        };
+        if rc < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(e);
+        }
+        if rc == 0 {
+            if *src_pos == start {
+                return Err(std::io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+            }
+            break; // end of the source file
+        }
+        *src_pos += rc as u64;
+        *dst_pos += rc as u64;
+    }
+    Ok(())
+}
+
+/// Errors meaning "the kernel cannot copy this", as opposed to a real I/O
+/// failure: no copy_file_range (before Linux 4.5, or blocked by a seccomp
+/// filter, which returns ENOSYS or EPERM), files on different file systems
+/// (before Linux 5.3, and again from 5.19 for most), or a file system or
+/// file type that does not support it (some FUSE and virtual file
+/// systems).
+fn kernel_copy_unsupported(e: &std::io::Error) -> bool {
+    matches!(
+        e.raw_os_error(),
+        Some(libc::ENOSYS | libc::EXDEV | libc::EOPNOTSUPP | libc::EINVAL | libc::EPERM)
+    )
 }
 
 /// Hash a file for check-file-name, check-file-handle or check-file.
