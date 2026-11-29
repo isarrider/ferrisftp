@@ -16,7 +16,7 @@ over stdin/stdout. That keeps the code small and the attack surface narrow.
 
 ## Status
 
-Ready for use. [v0.2.0](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.0)
+Ready for use. [v0.2.1](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.1)
 implements everything listed below and has passed every test level,
 including real hardware.
 
@@ -37,7 +37,7 @@ Implemented:
 
 Tested:
 
-- **Unit and integration tests**: 70 tests covering every request, the
+- **Unit and integration tests**: 76 tests covering every request, the
   extensions, the command-line options and logging, plus two fuzz
   targets.
 - **Every release binary on its oldest CPU**: CI runs the full test
@@ -56,42 +56,71 @@ Tested:
   system paths, with every operation showing up in the log. With the
   0.2.0 build, WinSCP's SHA-256 checksum of files on the board was
   checked the same way.
+- **External review**: an independent audit of v0.2.0 by Gemini (manual review of
+  all modules, about 16,000 fuzzed packets and 35 targeted probes) found
+  no crashes, panics, memory-safety bugs or descriptor leaks, and three
+  robustness issues, fixed in v0.2.1 (see [Robustness](#robustness)
+  and the [audit with our assessment](docs/audit-v0.2.0.md)).
+
+### Robustness
+
+Each SFTP session runs as the logged-in user, one process per session,
+so the cases below only ever affected the session of the user causing
+them. They are fixed in v0.2.1:
+
+| Finding | Before | Now |
+|---|---|---|
+| `check-file-name` on a FIFO (named pipe) | session hung until killed | refused at once: "Not a regular file" |
+| `users-groups-by-id` with tens of thousands of ids | reply up to 2.3 MiB, past the 256 KiB packet limit; the session's name cache grew without bound | "Reply too large"; cache capped at 1,024 entries |
+| `check-file-handle` on an empty file opened write-only | hash of zero bytes | "Handle not open for reading" |
+| Directory listings with very long names (FUSE allows 1,024 bytes) | 100 entries per reply regardless of size | replies split by size; entries carried over, none lost |
+
+Details, ratings and the original report:
+[docs/audit-v0.2.0.md](docs/audit-v0.2.0.md).
+
+Every reply is now at most 256 KiB, the limit advertised in
+`limits@openssh.com`: handlers bound their own replies, and a final
+check replaces anything larger with an error.
+
+One case is intentionally unchanged: **opening** a FIFO with a normal
+SFTP `OPEN` waits until another process opens its other end, exactly as
+with OpenSSH's sftp-server, because reading from a FIFO that way can be
+deliberate.
 
 ## Footprint
 
 **The release binaries** are static, so they need nothing else on the
 system. Each one is tested in CI under QEMU emulating the oldest CPU it
-supports. Sizes are those of the files published in the
-[v0.2.0 release](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.0):
+supports. Sizes of the [v0.2.1](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.1) release binaries:
 
-| Binary | Size (v0.2.0) | Tested on |
+| Binary | Size (v0.2.1) | Tested on |
 |---|---|---|
-| `ferrisftp-armv6l` | 454 KB (454,288 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
-| `ferrisftp-armv7l` | 417 KB (416,516 bytes) | Cortex-A7 (Raspberry Pi 2) |
-| `ferrisftp-aarch64` | 449 KB (449,072 bytes) | Cortex-A53 (Raspberry Pi 3) |
-| `ferrisftp-x86_64` | 509 KB (508,648 bytes) | x86_64 |
-| `ferrisftp-riscv64` | 435 KB (434,632 bytes) | RV64GC |
+| `ferrisftp-armv6l` | 456 KB (456,248 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
+| `ferrisftp-armv7l` | 417 KB (417,420 bytes) | Cortex-A7 (Raspberry Pi 2) |
+| `ferrisftp-aarch64` | 451 KB (450,720 bytes) | Cortex-A53 (Raspberry Pi 3) |
+| `ferrisftp-x86_64` | 513 KB (512,744 bytes) | x86_64 |
+| `ferrisftp-riscv64` | 435 KB (435,400 bytes) | RV64GC |
 
 **Compared with Green End and OpenSSH's sftp-server**, all four measured
-on the v0.2.0 code in the same CI run on x86_64 (AMD EPYC 7763,
+on the v0.2.1 code in the same CI run on x86_64 (Intel Xeon 6975P-C,
 4 CPUs). The OpenSSH `sftp` client starts each server directly, without
 an SSH connection, so the server itself is measured; transfers use a
 1 GiB file, median of 5 runs.
 
-| | ferrisftp v0.2.0 release (static) | ferrisftp v0.2.0 from source (glibc) | Green End | OpenSSH |
+| | ferrisftp v0.2.1 release (static) | ferrisftp v0.2.1 from source (glibc) | Green End | OpenSSH |
 |---|---|---|---|---|
-| Binary | 509 KB | 393 KB | **<ins>84 KB</ins>** | 88 KB |
-| Memory per extra session | **<ins>60 KiB</ins>** | 164 KiB | 124 KiB | 128 KiB |
-| Peak RSS, idle | **<ins>0.3 MiB</ins>** | 2.3 MiB | 2.1 MiB | 1.9 MiB |
-| Peak RSS, download / upload | **<ins>1.3 / 0.8 MiB</ins>** | 3.0 / 2.5 MiB | 2.4 / 4.2 MiB | 2.5 / 2.5 MiB |
-| Download / upload | 1,075 / **<ins>2,008 MiB/s</ins>** | **<ins>1,629</ins>** / 1,933 MiB/s | 821 / 1,534 MiB/s | 1,565 / 1,602 MiB/s |
-| `ls -l` of 10,000 files | 0.13 s | **<ins>0.11 s</ins>** | 0.31 s | 0.14 s |
+| Binary | 513 KB | 395 KB | **<ins>84 KB</ins>** | 88 KB |
+| Memory per extra session | **<ins>56 KiB</ins>** | 164 KiB | 120 KiB | 128 KiB |
+| Peak RSS, idle | **<ins>0.4 MiB</ins>** | 2.4 MiB | 2.1 MiB | 2.0 MiB |
+| Peak RSS, download / upload | **<ins>1.3 / 0.8 MiB</ins>** | 3.1 / 2.7 MiB | 2.4 / 2.7 MiB | 2.8 / 2.6 MiB |
+| Download / upload | 1,573 / 2,892 MiB/s | 1,866 / **<ins>2,909 MiB/s</ins>** | 1,379 / 2,217 MiB/s | **<ins>2,460</ins>** / 2,263 MiB/s |
+| `ls -l` of 10,000 files | 0.09 s | **<ins>0.06 s</ins>** | 0.15 s | 0.07 s |
 
 The best value in each row is in bold and underlined.
 
-The server is 2,047 lines of Rust (without comments, blanks and tests).
-Its dependencies are `libc` and RustCrypto's `sha2`, which server-side
-hashing brought in with v0.2.0, adding 7–12 KB to the release binaries.
+In v0.2.1 the server is 2,125 lines of Rust (without comments, blanks
+and tests). Its dependencies are `libc` and RustCrypto's `sha2`, which
+server-side hashing brought in with v0.2.0.
 
 What the numbers mean:
 
@@ -105,7 +134,7 @@ What the numbers mean:
   dynamically linked server counts the system's C library, of which one
   copy in RAM serves every program. That is why the glibc builds show
   around 2 MiB idle while the static binary, which carries only the
-  parts of musl it uses, shows 0.3 MiB. Peak RSS is the highest value
+  parts of musl it uses, shows 0.4 MiB. Peak RSS is the highest value
   during the session.
 - **Binary size**: the static binary includes its C library (musl) and
   Rust's standard library; the C servers use the system's shared C
@@ -140,7 +169,7 @@ that path (such as `openssh-sftp-server`), its file is moved aside with
 script again updates ferrisftp.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.0  # a specific release
+curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.1  # a specific release
 curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --uninstall       # undo everything
 ```
 
@@ -284,7 +313,8 @@ writing to an SD card.
   a weak algorithm.
 - One hash for the whole range, or one per block (at least 256 bytes),
   up to what fits in one 256 KiB reply.
-- Only regular files; directories and devices are refused.
+- Only regular files; directories, devices and FIFOs are refused, and
+  a FIFO cannot block the request.
 - Hashing only reads, so it also works in read-only mode (`-R`). The
   request names for `-p` / `-P` are `check-file-name`,
   `check-file-handle` and `check-file`.

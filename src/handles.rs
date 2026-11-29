@@ -15,6 +15,10 @@ pub enum Handle {
         file: File,
         /// The path as the client sent it, for logging.
         path: PathBuf,
+        /// Opened with read access (O_RDONLY or O_RDWR). Requests that
+        /// read must check this rather than rely on read(2) failing,
+        /// because a read of zero bytes never reaches read(2).
+        readable: bool,
         bytes_read: u64,
         bytes_written: u64,
     },
@@ -23,6 +27,9 @@ pub enum Handle {
         entries: ReadDir,
         /// "." and ".." have been returned already.
         dots_sent: bool,
+        /// An already encoded entry that did not fit into the previous
+        /// READDIR reply; it opens the next one.
+        pending: Option<Vec<u8>>,
     },
 }
 
@@ -81,6 +88,7 @@ mod tests {
         Handle::File {
             file: File::open("/dev/null").unwrap(),
             path: "/dev/null".into(),
+            readable: true,
             bytes_read: 0,
             bytes_written: 0,
         }

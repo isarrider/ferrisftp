@@ -474,3 +474,115 @@ fn check_file_handle_and_legacy_variant() {
     });
     assert_eq!(r.status(), SSH_FX_FAILURE);
 }
+
+/// Run `f` on another thread and fail the test if it does not finish in
+/// time, so a regression that blocks shows up as a failure, not a hang.
+fn within_seconds<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(secs))
+        .expect("request blocked")
+}
+
+#[test]
+fn check_file_name_refuses_fifo_without_blocking() {
+    // Audit finding F-01: open(2) on a FIFO without O_NONBLOCK waits for a
+    // writer, so the session hung before the regular-file check ran.
+    let t = TempDir::new();
+    let fifo = t.path("pipe");
+    let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: c_path is a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    std::os::unix::fs::symlink("pipe", t.path("link-to-pipe")).unwrap();
+
+    for target in [fifo.clone(), t.path("link-to-pipe")] {
+        let status = within_seconds(5, move || {
+            let mut c = Client::new();
+            c.ext("check-file-name", |w| {
+                w.string(bytes(&target))
+                    .string(b"sha256")
+                    .u64(0)
+                    .u64(0)
+                    .u32(0);
+            })
+            .status()
+        });
+        assert_eq!(status, SSH_FX_FAILURE);
+    }
+
+    // Regular files are still hashed normally after the change.
+    use sha2::Digest;
+    fs::write(t.path("f"), b"regular").unwrap();
+    let mut c = Client::new();
+    let r = c.ext("check-file-name", |w| {
+        w.string(bytes(&t.path("f")))
+            .string(b"sha256")
+            .u64(0)
+            .u64(0)
+            .u32(0);
+    });
+    let (_, hash) = check_file_reply(&r, false);
+    assert_eq!(hash, sha2::Sha256::digest(b"regular").to_vec());
+}
+
+#[test]
+fn users_groups_by_id_reply_stays_within_packet_limit() {
+    // Audit finding F-02: 60,000 x uid 0 ("root", 4 bytes) used to produce
+    // a 480,013-byte reply, almost twice MAX_PACKET_LEN.
+    let mut c = Client::new();
+    let uids: Vec<u8> = 0u32.to_be_bytes().repeat(60_000);
+    let r = c.ext("users-groups-by-id@openssh.com", |w| {
+        w.string(&uids).string(b"");
+    });
+    assert_eq!(r.status(), SSH_FX_FAILURE);
+
+    // A request whose reply fits is still answered.
+    let uids: Vec<u8> = 0u32.to_be_bytes().repeat(10_000);
+    let r = c.ext("users-groups-by-id@openssh.com", |w| {
+        w.string(&uids).string(&0u32.to_be_bytes());
+    });
+    let mut rd = ext_reply(&r);
+    let users = rd.string().unwrap();
+    assert_eq!(users.len(), 10_000 * (4 + 4));
+    // Packet body = type byte + rest; it must not exceed the limit.
+    let packet_body = 1 + r.body.len();
+    assert!(packet_body <= MAX_PACKET_LEN as usize, "{packet_body}");
+}
+
+#[test]
+fn check_file_refuses_write_only_handle_on_empty_file() {
+    // Audit finding F-03: with nothing to read, read(2) never ran, so the
+    // EBADF that marks a write-only handle never happened and the hash of
+    // zero bytes came back instead of PERMISSION_DENIED.
+    let t = TempDir::new();
+    let mut c = Client::new();
+    let wh = c
+        .open(
+            &t.path("empty"),
+            SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC,
+            FileAttrs::default(),
+        )
+        .handle();
+    for name in ["check-file-handle", "check-file"] {
+        let r = c.ext(name, |w| {
+            w.string(&wh).string(b"sha256").u64(0).u64(0).u32(0);
+        });
+        assert_eq!(r.status(), SSH_FX_PERMISSION_DENIED, "{name}");
+    }
+
+    // READ|WRITE handles stay hashable, even on an empty file.
+    let rw = c
+        .open(
+            &t.path("empty"),
+            SSH_FXF_READ | SSH_FXF_WRITE,
+            FileAttrs::default(),
+        )
+        .handle();
+    let r = c.ext("check-file-handle", |w| {
+        w.string(&rw).string(b"sha256").u64(0).u64(0).u32(0);
+    });
+    let (alg, _) = check_file_reply(&r, false);
+    assert_eq!(alg, "sha256");
+}

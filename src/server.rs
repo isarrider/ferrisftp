@@ -117,6 +117,9 @@ pub struct Server {
     pub(crate) handles: HandleTable,
     pub(crate) names: NameCache,
     read_buf: Vec<u8>,
+    /// Bytes of entries per READDIR reply; [`READDIR_BUDGET`], smaller in
+    /// tests so that batching can be exercised with ordinary file names.
+    pub(crate) readdir_budget: usize,
     policy: Policy,
 }
 
@@ -138,6 +141,7 @@ impl Server {
             handles: HandleTable::default(),
             names: NameCache::default(),
             read_buf: Vec::new(),
+            readdir_budget: READDIR_BUDGET,
             policy,
         }
     }
@@ -228,7 +232,7 @@ impl Server {
                 status_packet(id, SSH_FX_BAD_MESSAGE, status_text(SSH_FX_BAD_MESSAGE))
             }
         };
-        out.extend_from_slice(&reply);
+        out.extend_from_slice(&enforce_reply_limit(id, reply));
         Ok(())
     }
 
@@ -410,6 +414,9 @@ impl Server {
             Handle::File {
                 file,
                 path: path.to_path_buf(),
+                // Matches the open mode chosen above: only WRITE without
+                // READ gives O_WRONLY.
+                readable: read || !write,
                 bytes_read: 0,
                 bytes_written: 0,
             },
@@ -499,6 +506,7 @@ impl Server {
                 path: path.to_path_buf(),
                 entries,
                 dots_sent: false,
+                pending: None,
             },
         )
     }
@@ -508,40 +516,99 @@ impl Server {
             path,
             entries,
             dots_sent,
+            pending,
         }) = self.handles.get_mut(handle)
         else {
             return Err(Status::bad_handle());
         };
 
-        let mut batch: Vec<(Vec<u8>, fs::Metadata)> = Vec::with_capacity(READDIR_BATCH);
+        // Entries are encoded one by one and appended to `out` while they
+        // fit into `self.readdir_budget` bytes. An entry that does not fit
+        // is kept in `pending` and opens the next batch, so nothing is
+        // lost or sent twice. The first entry of a batch is always taken;
+        // a single entry is at most a few KiB, far below the budget.
+        let budget = self.readdir_budget;
+        let mut out = Vec::new();
+        let mut count = 0usize;
+
+        let mut full = false;
+        if let Some(entry) = pending.take() {
+            add_entry(&mut out, &mut count, budget, entry, pending);
+        }
         if !*dots_sent {
+            // Only on the first READDIR, when nothing is pending yet, so
+            // both tiny entries always fit.
             *dots_sent = true;
             for dot in [".", ".."] {
                 if let Ok(m) = fs::symlink_metadata(path.join(dot)) {
-                    batch.push((dot.as_bytes().to_vec(), m));
+                    let encoded = encode_entry(dot.as_bytes(), &m, &mut self.names);
+                    add_entry(&mut out, &mut count, budget, encoded, pending);
                 }
             }
         }
-        while batch.len() < READDIR_BATCH {
+        while !full && count < READDIR_BATCH {
             let Some(entry) = entries.next() else { break };
             let entry = entry?;
             // Entries can vanish between readdir and lstat; skip those.
             let Ok(meta) = entry.metadata() else { continue };
-            batch.push((entry.file_name().as_bytes().to_vec(), meta));
+            let encoded = encode_entry(entry.file_name().as_bytes(), &meta, &mut self.names);
+            full = !add_entry(&mut out, &mut count, budget, encoded, pending);
         }
 
-        if batch.is_empty() {
+        if count == 0 {
             return Err(Status::new(SSH_FX_EOF, status_text(SSH_FX_EOF)));
         }
-        let mut w = Writer::with_capacity(SSH_FXP_NAME, batch.len() * 128);
-        w.u32(id).u32(batch.len() as u32);
-        for (name, meta) in &batch {
-            w.string(name);
-            w.string(&longname(name, meta, &mut self.names));
-            FileAttrs::from_metadata(meta).encode(&mut w);
-        }
+        let mut w = Writer::with_capacity(SSH_FXP_NAME, out.len() + 8);
+        w.u32(id).u32(count as u32).bytes(&out);
         Ok(w.finish())
     }
+}
+
+/// Append an encoded READDIR entry to `out` if it fits into `budget`
+/// bytes, or park it in `pending` for the next batch and return false.
+/// The first entry of a batch is always taken.
+fn add_entry(
+    out: &mut Vec<u8>,
+    count: &mut usize,
+    budget: usize,
+    entry: Vec<u8>,
+    pending: &mut Option<Vec<u8>>,
+) -> bool {
+    if *count > 0 && out.len() + entry.len() > budget {
+        *pending = Some(entry);
+        return false;
+    }
+    out.extend_from_slice(&entry);
+    *count += 1;
+    true
+}
+
+/// One READDIR entry as it appears in a NAME reply: file name, `ls -l`
+/// style long name and attributes.
+fn encode_entry(name: &[u8], meta: &fs::Metadata, names: &mut NameCache) -> Vec<u8> {
+    let mut w = Writer::new(0);
+    w.string(name);
+    w.string(&longname(name, meta, names));
+    FileAttrs::from_metadata(meta).encode(&mut w);
+    // Drop the 4-byte length and 1-byte type that Writer frames with.
+    w.finish().split_off(5)
+}
+
+/// Most bytes of NAME entries per READDIR reply: the packet limit minus
+/// type byte, request id and entry count.
+const READDIR_BUDGET: usize = MAX_PACKET_LEN as usize - (1 + 4 + 4);
+
+/// Replace a reply whose body would exceed [`MAX_PACKET_LEN`] with an
+/// error, so the limit advertised in `limits@openssh.com` holds for every
+/// reply even if a handler gets a size calculation wrong. Request
+/// handlers bound their replies themselves; this is the backstop.
+fn enforce_reply_limit(id: u32, reply: Vec<u8>) -> Vec<u8> {
+    let body = reply.len().saturating_sub(4);
+    if body <= MAX_PACKET_LEN as usize {
+        return reply;
+    }
+    crate::log_error!("refusing to send a {body}-byte reply to request {id}");
+    status_packet(id, SSH_FX_FAILURE, "Reply too large")
 }
 
 /// OpenSSH-style flag list for open log lines, e.g. `WRITE,CREATE,TRUNCATE`.
@@ -708,4 +775,99 @@ fn rename_noreplace(from: &Path, to: &Path) -> Result<(), Status> {
     }
     fs::rename(from, to)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Send one request (type byte + body after the id) and return the
+    /// reply packet including its length prefix.
+    fn request(s: &mut Server, kind: u8, id: u32, body: &[u8]) -> Vec<u8> {
+        let mut w = Writer::new(kind);
+        w.u32(id).bytes(body);
+        let packet = w.finish();
+        let mut out = Vec::new();
+        s.process(&packet[4..], &mut out).unwrap();
+        out
+    }
+
+    fn string(b: &[u8]) -> Vec<u8> {
+        let mut v = (b.len() as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(b);
+        v
+    }
+
+    #[test]
+    fn oversized_replies_are_replaced_by_an_error() {
+        let fits = vec![0u8; 4 + MAX_PACKET_LEN as usize];
+        assert_eq!(enforce_reply_limit(7, fits.clone()), fits);
+        let too_big = vec![0u8; 5 + MAX_PACKET_LEN as usize];
+        let reply = enforce_reply_limit(7, too_big);
+        assert_eq!(reply[4], SSH_FXP_STATUS);
+        assert_eq!(&reply[5..9], &7u32.to_be_bytes());
+        assert_eq!(&reply[9..13], &SSH_FX_FAILURE.to_be_bytes());
+    }
+
+    #[test]
+    fn readdir_splits_batches_by_size_without_losing_entries() {
+        // Audit note N-01: entries are now counted in bytes, not only in
+        // number. A small budget makes 200-byte names split batches.
+        let dir = std::env::temp_dir().join(format!("ferrisftp-readdir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut want: Vec<String> = (0..60)
+            .map(|i| format!("{i:03}{}", "x".repeat(197)))
+            .collect();
+        for name in &want {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+
+        let mut s = Server::new();
+        let mut out = Vec::new();
+        let mut w = Writer::new(SSH_FXP_INIT);
+        w.u32(3);
+        s.process(&w.finish()[4..], &mut out).unwrap();
+        s.readdir_budget = 2048;
+
+        let reply = request(
+            &mut s,
+            SSH_FXP_OPENDIR,
+            1,
+            &string(dir.as_os_str().as_bytes()),
+        );
+        let mut r = Reader::new(&reply[5..]);
+        r.u32().unwrap();
+        let handle = r.string().unwrap().to_vec();
+
+        let mut seen = Vec::new();
+        let mut batches = 0;
+        loop {
+            let reply = request(&mut s, SSH_FXP_READDIR, 2, &string(&handle));
+            if reply[4] == SSH_FXP_STATUS {
+                break;
+            }
+            batches += 1;
+            assert_eq!(reply[4], SSH_FXP_NAME);
+            let mut r = Reader::new(&reply[5..]);
+            r.u32().unwrap();
+            let n = r.u32().unwrap() as usize;
+            let entries_len = reply.len() - 13;
+            assert!(
+                n == 1 || entries_len <= 2048,
+                "batch of {entries_len} bytes"
+            );
+            for _ in 0..n {
+                seen.push(String::from_utf8(r.string().unwrap().to_vec()).unwrap());
+                r.string().unwrap();
+                FileAttrs::decode(&mut r).unwrap();
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(batches > 10, "only {batches} batches");
+        seen.retain(|n| n != "." && n != "..");
+        seen.sort();
+        want.sort();
+        assert_eq!(seen, want, "every entry exactly once");
+    }
 }

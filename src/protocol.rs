@@ -9,7 +9,10 @@ pub const MAX_PACKET_LEN: u32 = 256 * 1024;
 pub const MAX_READ_LEN: u32 = 255 * 1024;
 /// Upper bound on simultaneously open handles per session.
 pub const MAX_HANDLES: usize = 512;
-/// Entries returned per READDIR response.
+/// Most entries per READDIR response. A batch also ends early when the
+/// next entry would push the reply past [`MAX_PACKET_LEN`]: with Linux's
+/// 255-byte name limit 100 entries stay far below it, but FUSE file
+/// systems allow names up to 1024 bytes.
 pub const READDIR_BATCH: usize = 100;
 
 // Packet types

@@ -113,26 +113,48 @@ pub fn expand_tilde(path: &[u8]) -> Option<PathBuf> {
     })
 }
 
-/// Caches uid/gid → name lookups for the lifetime of the session.
+/// Most uid (and, separately, gid) lookups a [`NameCache`] keeps. A real
+/// directory listing involves a handful of owners, so this never limits
+/// normal use; it only stops a client that asks for many distinct ids
+/// (e.g. through users-groups-by-id) from growing session memory without
+/// bound.
+pub const MAX_CACHE_ENTRIES: usize = 1024;
+
+/// Caches uid/gid → name lookups for the session, including misses.
 #[derive(Default)]
 pub struct NameCache {
     users: HashMap<u32, Option<String>>,
     groups: HashMap<u32, Option<String>>,
 }
 
+/// Look `id` up in `cache`, computing and storing it on a miss. When the
+/// cache is full, it is emptied first: simple, bounded, and the next
+/// listing refills it with the few ids it needs.
+fn cached(
+    cache: &mut HashMap<u32, Option<String>>,
+    id: u32,
+    lookup: impl FnOnce(u32) -> Option<String>,
+) -> Option<&str> {
+    if !cache.contains_key(&id) && cache.len() >= MAX_CACHE_ENTRIES {
+        cache.clear();
+    }
+    cache.entry(id).or_insert_with(|| lookup(id)).as_deref()
+}
+
 impl NameCache {
     pub fn user(&mut self, uid: u32) -> Option<&str> {
-        self.users
-            .entry(uid)
-            .or_insert_with(|| passwd_by_uid(uid).map(|p| p.name))
-            .as_deref()
+        cached(&mut self.users, uid, |uid| {
+            passwd_by_uid(uid).map(|p| p.name)
+        })
     }
 
     pub fn group(&mut self, gid: u32) -> Option<&str> {
-        self.groups
-            .entry(gid)
-            .or_insert_with(|| group_name(gid))
-            .as_deref()
+        cached(&mut self.groups, gid, group_name)
+    }
+
+    /// Number of cached (user, group) entries.
+    pub fn len(&self) -> (usize, usize) {
+        (self.users.len(), self.groups.len())
     }
 }
 
@@ -151,5 +173,20 @@ mod tests {
         let mut c = NameCache::default();
         assert_eq!(c.user(0), Some("root"));
         assert_eq!(c.user(4_000_000_000), None);
+    }
+
+    #[test]
+    fn name_cache_is_bounded() {
+        // Audit finding F-02: every distinct id used to stay cached for the
+        // whole session, misses included.
+        let mut c = NameCache::default();
+        for id in 4_000_000_000..4_000_000_000 + 2 * MAX_CACHE_ENTRIES as u32 {
+            c.user(id);
+            c.group(id);
+        }
+        let (users, groups) = c.len();
+        assert!(users <= MAX_CACHE_ENTRIES && groups <= MAX_CACHE_ENTRIES);
+        // Still correct after being emptied.
+        assert_eq!(c.user(0), Some("root"));
     }
 }
