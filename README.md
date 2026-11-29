@@ -67,6 +67,11 @@ Tested:
   no crashes, panics, memory-safety bugs or descriptor leaks, and three
   robustness issues, fixed in v0.2.1 (see [Robustness](#robustness)
   and the [audit with our assessment](docs/audit-v0.2.0.md)).
+- **Follow-up review**: a second review by Gemini, of v0.2.2, confirmed
+  the audit fixes and the performance work live and found one
+  portability bug for 32-bit glibc builds from source (the release
+  binaries are not affected) and three small issues, all fixed since
+  (see the [review with our assessment](docs/review-v0.2.2.md)).
 
 ### Robustness
 
