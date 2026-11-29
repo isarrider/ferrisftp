@@ -848,6 +848,52 @@ mod tests {
     }
 
     #[test]
+    fn reads_and_truncates_past_4_gib() {
+        // Review V2-01: READ used pread with off_t, which is 32 bits on
+        // 32-bit glibc targets, so downloads ended at 2 GiB there; SETSTAT
+        // truncate had the same limit. CI runs this test as a 32-bit
+        // glibc build (i686), where it failed before the fix. The file is
+        // sparse, so it takes no real disk space.
+        let path = std::env::temp_dir().join(format!("ferrisftp-big-{}", std::process::id()));
+        let far: u64 = (5 << 30) - 4; // past both 2 GiB and 4 GiB
+        {
+            let f = File::create(&path).unwrap();
+            f.write_all_at(b"tail", far).unwrap();
+        }
+        let mut s = Server::new();
+        let mut out = Vec::new();
+        let mut w = Writer::new(SSH_FXP_INIT);
+        w.u32(3);
+        s.process(&w.finish()[4..], &mut out).unwrap();
+        let mut open = string(path.as_os_str().as_bytes());
+        open.extend_from_slice(&SSH_FXF_READ.to_be_bytes());
+        open.extend_from_slice(&0u32.to_be_bytes());
+        let reply = request(&mut s, SSH_FXP_OPEN, 1, &open);
+        let mut r = Reader::new(&reply[5..]);
+        r.u32().unwrap();
+        let handle = r.string().unwrap().to_vec();
+
+        let mut body = string(&handle);
+        body.extend_from_slice(&far.to_be_bytes());
+        body.extend_from_slice(&100u32.to_be_bytes());
+        let reply = request(&mut s, SSH_FXP_READ, 2, &body);
+        assert_eq!(reply[4], SSH_FXP_DATA, "READ at {far} failed");
+        let mut r = Reader::new(&reply[5..]);
+        r.u32().unwrap();
+        assert_eq!(r.string().unwrap(), b"tail");
+
+        // SETSTAT to a size past 4 GiB, by path (truncate64).
+        let size: u64 = (4 << 30) + 123;
+        let mut body = string(path.as_os_str().as_bytes());
+        body.extend_from_slice(&SSH_FILEXFER_ATTR_SIZE.to_be_bytes());
+        body.extend_from_slice(&size.to_be_bytes());
+        let reply = request(&mut s, SSH_FXP_SETSTAT, 3, &body);
+        assert_eq!(&reply[9..13], &SSH_FX_OK.to_be_bytes());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn read_replies_are_built_in_place() {
         // Performance brief P-01: READ writes its DATA header and data
         // straight into the output buffer. Check the patched lengths, that
