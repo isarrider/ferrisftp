@@ -9,7 +9,7 @@ use std::io::ErrorKind;
 use std::mem::MaybeUninit;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::attrs::FileAttrs;
@@ -203,7 +203,18 @@ impl Server {
                 let algorithms = r.string()?;
                 let (start, length, block_size) = (r.u64()?, r.u64()?, r.u32()?);
                 // Follows symlinks, as the draft specifies.
-                match File::open(path_from(path)) {
+                //
+                // O_NONBLOCK: open(2) on a FIFO without it waits until some
+                // other process opens the write end, which would hang this
+                // session before hash_file() gets to refuse non-regular
+                // files. With it, a FIFO opens at once and is then refused;
+                // regular files ignore the flag, so reading is unaffected.
+                // (std adds O_CLOEXEC itself.)
+                let opened = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(path_from(path));
+                match opened {
                     Ok(file) => check_file(
                         id,
                         &file,

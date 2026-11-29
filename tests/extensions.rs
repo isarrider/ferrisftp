@@ -474,3 +474,55 @@ fn check_file_handle_and_legacy_variant() {
     });
     assert_eq!(r.status(), SSH_FX_FAILURE);
 }
+
+/// Run `f` on another thread and fail the test if it does not finish in
+/// time, so a regression that blocks shows up as a failure, not a hang.
+fn within_seconds<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(secs))
+        .expect("request blocked")
+}
+
+#[test]
+fn check_file_name_refuses_fifo_without_blocking() {
+    // Audit finding F-01: open(2) on a FIFO without O_NONBLOCK waits for a
+    // writer, so the session hung before the regular-file check ran.
+    let t = TempDir::new();
+    let fifo = t.path("pipe");
+    let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: c_path is a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    std::os::unix::fs::symlink("pipe", t.path("link-to-pipe")).unwrap();
+
+    for target in [fifo.clone(), t.path("link-to-pipe")] {
+        let status = within_seconds(5, move || {
+            let mut c = Client::new();
+            c.ext("check-file-name", |w| {
+                w.string(bytes(&target))
+                    .string(b"sha256")
+                    .u64(0)
+                    .u64(0)
+                    .u32(0);
+            })
+            .status()
+        });
+        assert_eq!(status, SSH_FX_FAILURE);
+    }
+
+    // Regular files are still hashed normally after the change.
+    use sha2::Digest;
+    fs::write(t.path("f"), b"regular").unwrap();
+    let mut c = Client::new();
+    let r = c.ext("check-file-name", |w| {
+        w.string(bytes(&t.path("f")))
+            .string(b"sha256")
+            .u64(0)
+            .u64(0)
+            .u32(0);
+    });
+    let (_, hash) = check_file_reply(&r, false);
+    assert_eq!(hash, sha2::Sha256::digest(b"regular").to_vec());
+}
