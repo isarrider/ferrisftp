@@ -59,6 +59,9 @@ Tested:
   system paths, with every operation showing up in the log. With the
   0.2.0 build, WinSCP's SHA-256 checksum of files on the board was
   checked the same way.
+- **Performance review**: a performance brief for v0.2.0 by Gemini proposed five
+  optimisations; four are in v0.2.2, one was declined (see the
+  [review with our assessment](docs/performance-v0.2.0.md)).
 - **External review**: an independent audit of v0.2.0 by Gemini (manual review of
   all modules, about 16,000 fuzzed packets and 35 targeted probes) found
   no crashes, panics, memory-safety bugs or descriptor leaks, and three
@@ -121,6 +124,20 @@ an SSH connection, so the server itself is measured; transfers use a
 | Server-side SHA-256 | 1,498 MiB/s | **<ins>1,506 MiB/s</ins>** | not offered | not offered |
 
 The best value in each row is in bold and underlined.
+
+**Over time**, the static release binary as measured by CI for each
+release, plus the server-side work measured for all versions together
+on one machine:
+
+| | v0.1.0 | v0.2.0 | v0.2.1 | v0.2.2 |
+|---|---|---|---|---|
+| Static binary's download, compared with the glibc build | 68 % | 66 % | 84 % | **<ins>99 %</ins>** |
+| Static binary's peak RSS, 1 GiB download | 1.3 MiB | 1.3 MiB | 1.3 MiB | **<ins>0.7 MiB</ins>** |
+| Server-side SHA-256 (one machine) | not offered | 471 MiB/s | 496 MiB/s | **<ins>1,242 MiB/s</ins>** |
+| Server-side copy (one machine) | 2,093 MiB/s | 2,065 MiB/s | 2,158 MiB/s | **<ins>2,596 MiB/s</ins>** |
+
+All figures, and why there are two views:
+[docs/footprint.md, Over time](docs/footprint.md#over-time).
 
 In v0.2.2 the server is 2,230 lines of Rust (without comments, blanks
 and tests). Its dependencies are `libc` and RustCrypto's `sha2`, which
