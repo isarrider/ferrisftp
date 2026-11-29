@@ -37,7 +37,7 @@ Implemented:
 
 Tested:
 
-- **Unit and integration tests**: 70 tests covering every request, the
+- **Unit and integration tests**: 76 tests covering every request, the
   extensions, the command-line options and logging, plus two fuzz
   targets.
 - **Every release binary on its oldest CPU**: CI runs the full test
@@ -56,6 +56,32 @@ Tested:
   system paths, with every operation showing up in the log. With the
   0.2.0 build, WinSCP's SHA-256 checksum of files on the board was
   checked the same way.
+- **External review**: an independent audit of v0.2.0 by Gemini (manual review of
+  all modules, about 16,000 fuzzed packets and 35 targeted probes) found
+  no crashes, panics, memory-safety bugs or descriptor leaks, and three
+  robustness issues, fixed after v0.2.0 (see [Robustness](#robustness)).
+
+### Robustness
+
+Each SFTP session runs as the logged-in user, one process per session,
+so the cases below only ever affected the session of the user causing
+them. They are fixed after v0.2.0:
+
+| Finding | Before | Now |
+|---|---|---|
+| `check-file-name` on a FIFO (named pipe) | session hung until killed | refused at once: "Not a regular file" |
+| `users-groups-by-id` with tens of thousands of ids | reply up to 2.3 MiB, past the 256 KiB packet limit; the session's name cache grew without bound | "Reply too large"; cache capped at 1,024 entries |
+| `check-file-handle` on an empty file opened write-only | hash of zero bytes | "Handle not open for reading" |
+| Directory listings with very long names (FUSE allows 1,024 bytes) | 100 entries per reply regardless of size | replies split by size; entries carried over, none lost |
+
+Every reply is now at most 256 KiB, the limit advertised in
+`limits@openssh.com`: handlers bound their own replies, and a final
+check replaces anything larger with an error.
+
+One case is intentionally unchanged: **opening** a FIFO with a normal
+SFTP `OPEN` waits until another process opens its other end, exactly as
+with OpenSSH's sftp-server, because reading from a FIFO that way can be
+deliberate.
 
 ## Footprint
 
@@ -89,7 +115,7 @@ an SSH connection, so the server itself is measured; transfers use a
 
 The best value in each row is in bold and underlined.
 
-The server is 2,047 lines of Rust (without comments, blanks and tests).
+In v0.2.0 the server is 2,047 lines of Rust (without comments, blanks and tests).
 Its dependencies are `libc` and RustCrypto's `sha2`, which server-side
 hashing brought in with v0.2.0, adding 7–12 KB to the release binaries.
 
@@ -284,7 +310,8 @@ writing to an SD card.
   a weak algorithm.
 - One hash for the whole range, or one per block (at least 256 bytes),
   up to what fits in one 256 KiB reply.
-- Only regular files; directories and devices are refused.
+- Only regular files; directories, devices and FIFOs are refused, and
+  a FIFO cannot block the request.
 - Hashing only reads, so it also works in read-only mode (`-R`). The
   request names for `-p` / `-P` are `check-file-name`,
   `check-file-handle` and `check-file`.
