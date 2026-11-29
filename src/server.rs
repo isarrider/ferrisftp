@@ -404,10 +404,13 @@ impl Server {
 
         // std's OpenOptions rejects some combinations SFTP allows (e.g.
         // create without write), so call open(2) directly. The umask still
-        // applies, as with any other program the user runs.
+        // applies, as with any other program the user runs. open64, like
+        // std: on 32-bit glibc, plain open refuses files of 2 GiB and more
+        // (EOVERFLOW), as it does not set O_LARGEFILE. On musl and 64-bit
+        // targets the two are the same.
         let cpath = cstring(path)?;
         // SAFETY: cpath is a valid NUL-terminated string.
-        let fd = unsafe { libc::open(cpath.as_ptr(), flags, mode as libc::c_uint) };
+        let fd = unsafe { libc::open64(cpath.as_ptr(), flags, mode as libc::c_uint) };
         if fd < 0 {
             return last_os_error();
         }
@@ -870,7 +873,7 @@ mod tests {
     fn reads_and_truncates_past_4_gib() {
         // Review V2-01: READ used pread with off_t, which is 32 bits on
         // 32-bit glibc targets, so downloads ended at 2 GiB there; SETSTAT
-        // truncate had the same limit. CI runs this test as a 32-bit
+        // truncate had the same limit, and OPEN refused such files. CI runs this test as a 32-bit
         // glibc build (i686), where it failed before the fix. The file is
         // sparse, so it takes no real disk space.
         let path = std::env::temp_dir().join(format!("ferrisftp-big-{}", std::process::id()));
@@ -879,18 +882,10 @@ mod tests {
             let f = File::create(&path).unwrap();
             f.write_all_at(b"tail", far).unwrap();
         }
-        let mut s = Server::new();
-        let mut out = Vec::new();
-        let mut w = Writer::new(SSH_FXP_INIT);
-        w.u32(3);
-        s.process(&w.finish()[4..], &mut out).unwrap();
-        let mut open = string(path.as_os_str().as_bytes());
-        open.extend_from_slice(&SSH_FXF_READ.to_be_bytes());
-        open.extend_from_slice(&0u32.to_be_bytes());
-        let reply = request(&mut s, SSH_FXP_OPEN, 1, &open);
-        let mut r = Reader::new(&reply[5..]);
-        r.u32().unwrap();
-        let handle = r.string().unwrap().to_vec();
+        let mut s = initialised();
+        // OPEN itself failed for such files on 32-bit glibc (open without
+        // O_LARGEFILE); open_handle checks for a HANDLE reply.
+        let handle = open_handle(&mut s, &path, SSH_FXF_READ);
 
         let mut body = string(&handle);
         body.extend_from_slice(&far.to_be_bytes());
