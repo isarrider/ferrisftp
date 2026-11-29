@@ -492,7 +492,10 @@ impl Server {
         else {
             return Ok(Err(Status::bad_handle()));
         };
-        let Ok(offset) = libc::off_t::try_from(offset) else {
+        // pread64 and off64_t, not pread and off_t: on 32-bit glibc
+        // targets off_t is 32 bits, which would end every download at
+        // 2 GiB. (std's read_at, used before v0.2.2, calls pread64 too.)
+        let Ok(offset) = libc::off64_t::try_from(offset) else {
             // Beyond any file Linux can hold.
             return Ok(Err(Status::new(SSH_FX_EOF, status_text(SSH_FX_EOF))));
         };
@@ -509,7 +512,7 @@ impl Server {
             // SAFETY: `spare` has room for at least `len` bytes (reserved
             // above) and pread writes at most `len` bytes into it.
             let rc =
-                unsafe { libc::pread(file.as_raw_fd(), spare.as_mut_ptr().cast(), len, offset) };
+                unsafe { libc::pread64(file.as_raw_fd(), spare.as_mut_ptr().cast(), len, offset) };
             if rc >= 0 {
                 break rc as usize;
             }
@@ -720,10 +723,12 @@ fn file_times(atime: u32, mtime: u32) -> FileTimes {
 fn setstat(path: &Path, attrs: &FileAttrs) -> Result<(), Status> {
     if let Some(size) = attrs.size {
         let cpath = cstring(path)?;
-        let size = libc::off_t::try_from(size)
+        // truncate64 and off64_t for the same reason as in read_data:
+        // 32-bit glibc's off_t cannot hold sizes of 2 GiB and more.
+        let size = libc::off64_t::try_from(size)
             .map_err(|_| Status::new(SSH_FX_FAILURE, "Size out of range"))?;
         // SAFETY: cpath is a valid NUL-terminated string.
-        if unsafe { libc::truncate(cpath.as_ptr(), size) } != 0 {
+        if unsafe { libc::truncate64(cpath.as_ptr(), size) } != 0 {
             return last_os_error();
         }
     }
