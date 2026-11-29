@@ -37,7 +37,7 @@ Implemented:
 
 Tested:
 
-- **Unit and integration tests**: 76 tests covering every request, the
+- **Unit and integration tests**: 78 tests covering every request, the
   extensions, the command-line options and logging, plus two fuzz
   targets.
 - **Every release binary on its oldest CPU**: CI runs the full test
