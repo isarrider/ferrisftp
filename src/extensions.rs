@@ -252,6 +252,16 @@ impl Server {
                     CheckFileVariant::Current
                 };
                 match self.handles.get_mut(handle) {
+                    // The draft requires read access. Checked explicitly: on
+                    // an empty file hash_file() reads nothing, so a
+                    // write-only handle would otherwise get the hash of
+                    // zero bytes instead of an error (audit finding F-03).
+                    Some(Handle::File {
+                        readable: false, ..
+                    }) => Err(Status::new(
+                        SSH_FX_PERMISSION_DENIED,
+                        "Handle not open for reading",
+                    )),
                     Some(Handle::File { file, path, .. }) => check_file(
                         id,
                         file,

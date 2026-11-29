@@ -550,3 +550,39 @@ fn users_groups_by_id_reply_stays_within_packet_limit() {
     let packet_body = 1 + r.body.len();
     assert!(packet_body <= MAX_PACKET_LEN as usize, "{packet_body}");
 }
+
+#[test]
+fn check_file_refuses_write_only_handle_on_empty_file() {
+    // Audit finding F-03: with nothing to read, read(2) never ran, so the
+    // EBADF that marks a write-only handle never happened and the hash of
+    // zero bytes came back instead of PERMISSION_DENIED.
+    let t = TempDir::new();
+    let mut c = Client::new();
+    let wh = c
+        .open(
+            &t.path("empty"),
+            SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC,
+            FileAttrs::default(),
+        )
+        .handle();
+    for name in ["check-file-handle", "check-file"] {
+        let r = c.ext(name, |w| {
+            w.string(&wh).string(b"sha256").u64(0).u64(0).u32(0);
+        });
+        assert_eq!(r.status(), SSH_FX_PERMISSION_DENIED, "{name}");
+    }
+
+    // READ|WRITE handles stay hashable, even on an empty file.
+    let rw = c
+        .open(
+            &t.path("empty"),
+            SSH_FXF_READ | SSH_FXF_WRITE,
+            FileAttrs::default(),
+        )
+        .handle();
+    let r = c.ext("check-file-handle", |w| {
+        w.string(&rw).string(b"sha256").u64(0).u64(0).u32(0);
+    });
+    let (alg, _) = check_file_reply(&r, false);
+    assert_eq!(alg, "sha256");
+}

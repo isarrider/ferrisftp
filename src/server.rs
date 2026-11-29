@@ -410,6 +410,9 @@ impl Server {
             Handle::File {
                 file,
                 path: path.to_path_buf(),
+                // Matches the open mode chosen above: only WRITE without
+                // READ gives O_WRONLY.
+                readable: read || !write,
                 bytes_read: 0,
                 bytes_written: 0,
             },
