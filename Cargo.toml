@@ -20,3 +20,14 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Size-optimised code ("z") keeps the binary small, but it also stops the
+# compiler from unrolling and inlining SHA-256's 64-round compression
+# loop. Hashing is the one place where ferrisftp is CPU-bound rather than
+# limited by SSH encryption or storage, so sha2 alone is built for speed:
+# software SHA-256 (boards without SHA instructions: Raspberry Pi 1-4,
+# 32-bit ARM, RISC-V) gets about 2.4 times faster for about 6.5 KB.
+# CPUs with SHA instructions (x86 SHA-NI, ARMv8 SHA2) are detected at run
+# time by sha2 itself and use those either way.
+[profile.release.package.sha2]
+opt-level = 3
