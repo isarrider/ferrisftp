@@ -3,7 +3,7 @@
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::{self, DirBuilder, File, FileTimes};
 use std::io::{self, BufReader, ErrorKind, Read, Write};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -116,7 +116,6 @@ pub struct Server {
     initialized: bool,
     pub(crate) handles: HandleTable,
     pub(crate) names: NameCache,
-    read_buf: Vec<u8>,
     /// Bytes of entries per READDIR reply; [`READDIR_BUDGET`], smaller in
     /// tests so that batching can be exercised with ordinary file names.
     pub(crate) readdir_budget: usize,
@@ -140,7 +139,6 @@ impl Server {
             initialized: false,
             handles: HandleTable::default(),
             names: NameCache::default(),
-            read_buf: Vec::new(),
             readdir_budget: READDIR_BUDGET,
             policy,
         }
@@ -172,6 +170,14 @@ impl Server {
             reply.clear();
             self.process(&packet, &mut reply)
                 .map_err(|f| io::Error::new(ErrorKind::InvalidData, f))?;
+            if output.buffer().is_empty() && input.buffer().is_empty() {
+                // Nothing to batch this reply with and nothing queued before
+                // it: write it straight out rather than copying it into the
+                // BufWriter first (BufWriter only does that by itself for
+                // replies at least as large as its buffer).
+                output.get_mut().write_all(&reply)?;
+                continue;
+            }
             output.write_all(&reply)?;
             // Let pipelined requests batch their replies into one write; flush
             // once we would otherwise block waiting for more input.
@@ -225,6 +231,10 @@ impl Server {
             ));
             return Ok(());
         }
+        if kind == SSH_FXP_READ {
+            self.read_into(id, &mut r, out);
+            return Ok(());
+        }
         let reply = match self.dispatch(kind, id, &mut r) {
             Ok(Ok(packet)) => packet,
             Ok(Err(status)) => status_packet(id, status.code, &status.message),
@@ -247,12 +257,6 @@ impl Server {
             SSH_FXP_CLOSE => {
                 let handle = r.string()?;
                 self.close(id, handle)
-            }
-            SSH_FXP_READ => {
-                let handle = r.string()?;
-                let offset = r.u64()?;
-                let len = r.u32()?;
-                self.read(id, handle, offset, len)
             }
             SSH_FXP_WRITE => {
                 let handle = r.string()?;
@@ -457,28 +461,73 @@ impl Server {
         }
     }
 
-    fn read(&mut self, id: u32, handle: &[u8], offset: u64, len: u32) -> OpResult {
+    /// SSH_FXP_READ, handled outside [`Self::dispatch`] so that the data
+    /// goes from the kernel straight into the reply buffer `out`, instead
+    /// of into a scratch buffer, then a reply packet, then `out`. A reply
+    /// carries at most [`MAX_READ_LEN`] bytes of data, so it stays within
+    /// [`MAX_PACKET_LEN`] by construction and needs no reply-limit check.
+    fn read_into(&mut self, id: u32, r: &mut Reader<'_>, out: &mut Vec<u8>) {
+        let start = out.len();
+        let status = match self.read_data(id, r, out) {
+            Ok(Ok(())) => return,
+            Ok(Err(status)) => status,
+            Err(DecodeError) => Status::new(SSH_FX_BAD_MESSAGE, status_text(SSH_FX_BAD_MESSAGE)),
+        };
+        out.truncate(start);
+        out.extend_from_slice(&status_packet(id, status.code, &status.message));
+    }
+
+    fn read_data(
+        &mut self,
+        id: u32,
+        r: &mut Reader<'_>,
+        out: &mut Vec<u8>,
+    ) -> DecodeResult<Result<(), Status>> {
+        let handle = r.string()?;
+        let offset = r.u64()?;
+        let len = r.u32()?.min(MAX_READ_LEN) as usize;
         let Some(Handle::File {
             file, bytes_read, ..
         }) = self.handles.get_mut(handle)
         else {
-            return Err(Status::bad_handle());
+            return Ok(Err(Status::bad_handle()));
         };
-        let len = len.min(MAX_READ_LEN) as usize;
-        self.read_buf.resize(len, 0);
+        let Ok(offset) = libc::off_t::try_from(offset) else {
+            // Beyond any file Linux can hold.
+            return Ok(Err(Status::new(SSH_FX_EOF, status_text(SSH_FX_EOF))));
+        };
+
+        // uint32 length, byte type, uint32 id, uint32 data length, data.
+        const HEADER: usize = 4 + 1 + 4 + 4;
+        let start = out.len();
+        out.reserve(HEADER + len);
+        out.extend_from_slice(&[0, 0, 0, 0, SSH_FXP_DATA]);
+        out.extend_from_slice(&id.to_be_bytes());
+        out.extend_from_slice(&[0, 0, 0, 0]);
         let n = loop {
-            match file.read_at(&mut self.read_buf, offset) {
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                other => break other?,
+            let spare = out.spare_capacity_mut();
+            // SAFETY: `spare` has room for at least `len` bytes (reserved
+            // above) and pread writes at most `len` bytes into it.
+            let rc =
+                unsafe { libc::pread(file.as_raw_fd(), spare.as_mut_ptr().cast(), len, offset) };
+            if rc >= 0 {
+                break rc as usize;
+            }
+            let e = io::Error::last_os_error();
+            if e.kind() != ErrorKind::Interrupted {
+                return Ok(Err(e.into()));
             }
         };
         if n == 0 && len > 0 {
-            return Err(Status::new(SSH_FX_EOF, status_text(SSH_FX_EOF)));
+            return Ok(Err(Status::new(SSH_FX_EOF, status_text(SSH_FX_EOF))));
         }
+        // SAFETY: pread initialised the first `n` bytes of the spare
+        // capacity, and n <= len fits in the reservation.
+        unsafe { out.set_len(start + HEADER + n) };
+        out[start..start + 4].copy_from_slice(&((HEADER - 4 + n) as u32).to_be_bytes());
+        out[start + 9..start + 13].copy_from_slice(&(n as u32).to_be_bytes());
         *bytes_read += n as u64;
-        let mut w = Writer::with_capacity(SSH_FXP_DATA, 8 + n);
-        w.u32(id).string(&self.read_buf[..n]);
-        Ok(w.finish())
+        Ok(Ok(()))
     }
 
     fn write(&mut self, id: u32, handle: &[u8], offset: u64, data: &[u8]) -> OpResult {
@@ -796,6 +845,76 @@ mod tests {
         let mut v = (b.len() as u32).to_be_bytes().to_vec();
         v.extend_from_slice(b);
         v
+    }
+
+    #[test]
+    fn read_replies_are_built_in_place() {
+        // Performance brief P-01: READ writes its DATA header and data
+        // straight into the output buffer. Check the patched lengths, that
+        // an earlier reply in the buffer survives, and the error paths.
+        let path = std::env::temp_dir().join(format!("ferrisftp-read-{}", std::process::id()));
+        let data: Vec<u8> = (0..400_000u32).map(|i| (i * 13) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+
+        let mut s = Server::new();
+        let mut out = Vec::new();
+        let mut w = Writer::new(SSH_FXP_INIT);
+        w.u32(3);
+        s.process(&w.finish()[4..], &mut out).unwrap();
+        let mut open = string(path.as_os_str().as_bytes());
+        open.extend_from_slice(&SSH_FXF_READ.to_be_bytes());
+        open.extend_from_slice(&0u32.to_be_bytes()); // no attributes
+        let reply = request(&mut s, SSH_FXP_OPEN, 1, &open);
+        let mut r = Reader::new(&reply[5..]);
+        r.u32().unwrap();
+        let handle = r.string().unwrap().to_vec();
+
+        let read = |s: &mut Server, out: &mut Vec<u8>, id: u32, offset: u64, len: u32| {
+            let mut w = Writer::new(SSH_FXP_READ);
+            w.u32(id).string(&handle).u64(offset).u32(len);
+            s.process(&w.finish()[4..], out).unwrap();
+        };
+        let mut out = b"earlier".to_vec();
+        read(&mut s, &mut out, 2, 1000, 5000);
+        // More than MAX_READ_LEN asked; a read across the end of file; one
+        // at the end.
+        read(&mut s, &mut out, 3, 100_000, u32::MAX);
+        read(&mut s, &mut out, 4, 399_000, 5000);
+        read(&mut s, &mut out, 5, 400_000, 10);
+
+        assert_eq!(&out[..7], b"earlier");
+        let mut rest = &out[7..];
+        let mut packet = |kind| {
+            let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+            let mut p = Reader::new(&rest[4..4 + len]);
+            rest = &rest[4 + len..];
+            assert_eq!(p.u8().unwrap(), kind);
+            p
+        };
+        let mut p = packet(SSH_FXP_DATA);
+        assert_eq!(p.u32().unwrap(), 2);
+        assert_eq!(p.string().unwrap(), &data[1000..6000]);
+        assert_eq!(p.remaining(), 0);
+        let mut p = packet(SSH_FXP_DATA);
+        assert_eq!(p.u32().unwrap(), 3);
+        let end = 100_000 + MAX_READ_LEN as usize;
+        assert_eq!(p.string().unwrap(), &data[100_000..end]);
+        let mut p = packet(SSH_FXP_DATA);
+        assert_eq!(p.u32().unwrap(), 4);
+        assert_eq!(p.string().unwrap(), &data[399_000..]);
+        let mut p = packet(SSH_FXP_STATUS);
+        assert_eq!(p.u32().unwrap(), 5);
+        assert_eq!(p.u32().unwrap(), SSH_FX_EOF);
+
+        // A bad handle and a truncated request each give one status reply.
+        let reply = request(&mut s, SSH_FXP_READ, 5, &string(b"nope"));
+        assert_eq!(reply[4], SSH_FXP_STATUS);
+        assert_eq!(&reply[9..13], &SSH_FX_BAD_MESSAGE.to_be_bytes());
+        let mut body = string(b"nope");
+        body.extend_from_slice(&[0; 12]);
+        let reply = request(&mut s, SSH_FXP_READ, 6, &body);
+        assert_eq!(&reply[9..13], &SSH_FX_FAILURE.to_be_bytes());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
