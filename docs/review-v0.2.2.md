@@ -17,7 +17,7 @@ regression test that fails without its fix.
 
 | | Finding | Review's rating | Our rating | Status |
 |---|---|---|---|---|
-| V2-01 | 32-bit glibc builds from source: downloads end at 2 GiB, truncating to 2 GiB or more fails | Medium | 🟡 Medium, only for 32-bit glibc source builds | ✅ fixed |
+| V2-01 | 32-bit glibc builds from source: files of 2 GiB and more cannot be opened (found while fixing), downloads end at 2 GiB, truncating to 2 GiB or more fails | Medium | 🟡 Medium, only for 32-bit glibc source builds | ✅ fixed |
 | V2-02 | Zero-byte WRITE on a read-only handle reports success | Low | 🟢 Low | ✅ fixed |
 | V2-02 | `copy-data` not counted in the close log's byte totals | Low | 🟢 Low | ✅ fixed |
 | V2-03 | README install example pins v0.2.1 | Hygiene | 🟢 cosmetic | ✅ fixed |
@@ -26,7 +26,8 @@ regression test that fails without its fix.
 **The release binaries were never affected by V2-01**: they are built
 against musl, whose `off_t` is always 64 bits. A build from source on a
 32-bit glibc system, such as 32-bit Raspberry Pi OS, has a 32-bit
-`off_t`, and there a download stopped at 2 GiB as if the file ended,
+`off_t`. There OPEN refused files of 2 GiB and more outright, and once
+that was fixed, a download stopped at 2 GiB as if the file ended,
 without an error. That is why it rates Medium for those builds even
 though no data on the server is at risk.
 
@@ -34,7 +35,7 @@ though no data on the server is at risk.
 
 | | Fix | Regression test |
 |---|---|---|
-| V2-01 | READ uses `pread64` and SETSTAT `truncate64`, both with `off64_t`, as Rust's own `read_at` does | `reads_and_truncates_past_4_gib` (a sparse 5 GiB file), plus a new CI job running all tests as a 32-bit glibc (i686) build, where this test failed before the fix |
+| V2-01 | OPEN uses `open64`, READ `pread64` and SETSTAT `truncate64`, the last two with `off64_t`, as Rust's own file functions do | `reads_and_truncates_past_4_gib` (a sparse 5 GiB file), plus a new CI job running all tests as a 32-bit glibc (i686) build, where this test failed before the fix |
 | V2-02 | An empty WRITE makes one zero-length `pwrite`, so the kernel checks the handle: EBADF on a read-only one | `empty_write_on_read_only_handle_fails` |
 | V2-02 | `copy-data` adds what it copied to the source's bytes read and the destination's bytes written, also when it stops at an error | `copy_data_counts_bytes` |
 | V2-03 | The install example pins v0.2.2 | — |
@@ -42,9 +43,14 @@ though no data on the server is at risk.
 
 ### Where we differ from the review
 
-- **V2-01 is only half a regression.** READ moved from Rust's `read_at`
-  (which uses `pread64`) to `pread` in v0.2.2, so that part is new. The
-  SETSTAT `truncate` with `off_t` has been there since v0.1.0.
+- **V2-01 is only partly a regression, and went further.** READ moved
+  from Rust's `read_at` (which uses `pread64`) to `pread` in v0.2.2, so
+  that part is new. The SETSTAT `truncate` with `off_t` has been there
+  since v0.1.0. So has a third case the review missed, found by the new
+  32-bit CI job: OPEN called plain `open`, which on 32-bit glibc refuses
+  files of 2 GiB and more (EOVERFLOW), so such builds could never open
+  large files at all. It now calls `open64`, as Rust's own `File::open`
+  does.
 - **V2-02, zero-byte WRITE: no new `writable` flag.** The review
   suggests tracking whether a handle may be written. Letting the
   zero-length write reach the kernel gives the same answer with no new
