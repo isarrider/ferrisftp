@@ -254,36 +254,64 @@ measured here; with them the time no longer depends on the file size.
 How ferrisftp's performance changed from release to release. Two views,
 because no single machine has measured every release.
 
-**All versions on one machine.** Each version built from its tag with
-`cargo build --release` (glibc) and measured together on a 2-CPU x86_64
-VM (Intel Xeon, 2.1 GHz, with SHA-NI): 1 GiB file, the median of 9
-interleaved rounds of
-[`scripts/compare_versions.py`](../scripts/compare_versions.py), which
-measures every version once per round so that the machine's drift hits
-all of them alike. Peak RSS is from a separate `footprint.sh` run.
+**All versions on one machine.** The static release binaries of every
+version, and each version built from its tag with `cargo build
+--release` (glibc), measured together on a 2-CPU x86_64 VM (Intel Xeon,
+2.1 GHz, with SHA-NI): 1 GiB file, the median of 9 interleaved rounds
+of [`scripts/compare_versions.py`](../scripts/compare_versions.py),
+which measures every binary once per round so that the machine's drift
+hits all of them alike. Memory is from a `footprint.sh` run right
+after. All eight binaries were measured in the same run.
 
-| | v0.1.0 | v0.2.0 | v0.2.1 | v0.2.2 |
+| Static release binary | v0.1.0 | v0.2.0 | v0.2.1 | v0.2.2 |
 |---|---|---|---|---|
-| Download | 1,210 MiB/s | 1,408 MiB/s | **<ins>1,423 MiB/s</ins>** | 1,349 MiB/s |
-| Server CPU per download | 544 ms | 509 ms | 470 ms | **<ins>443 ms</ins>** |
-| Upload | 1,508 MiB/s | **<ins>1,573 MiB/s</ins>** | 1,535 MiB/s | 1,407 MiB/s |
-| Server CPU per upload | 466 ms | 479 ms | 457 ms | **<ins>450 ms</ins>** |
-| Server-side copy (`cp`) | 2,093 MiB/s | 2,065 MiB/s | 2,158 MiB/s | **<ins>2,596 MiB/s</ins>** |
-| Server CPU per copy | 452 ms | 428 ms | 408 ms | **<ins>336 ms</ins>** |
-| Server-side SHA-256, whole file | not offered | 471 MiB/s | 496 MiB/s | **<ins>1,242 MiB/s</ins>** |
-| Server-side SHA-256, 4 KiB blocks | not offered | 349 MiB/s | 338 MiB/s | **<ins>850 MiB/s</ins>** |
-| Peak RSS, 1 GiB download | 3,332 KiB | 3,384 KiB | 3,316 KiB | **<ins>2,804 KiB</ins>** |
-| Binary (glibc build) | **<ins>381 KB</ins>** | 395 KB | 397 KB | 405 KB |
+| Download | 1,087 MiB/s | 1,196 MiB/s | 1,180 MiB/s | **<ins>1,399 MiB/s</ins>** |
+| Server CPU per download | 806 ms | 724 ms | 748 ms | **<ins>374 ms</ins>** |
+| Upload | 1,624 MiB/s | **<ins>1,668 MiB/s</ins>** | 1,525 MiB/s | 1,624 MiB/s |
+| Server CPU per upload | 462 ms | **<ins>430 ms</ins>** | 463 ms | 436 ms |
+| Server-side copy (`cp`) | 2,242 MiB/s | 2,246 MiB/s | 2,326 MiB/s | **<ins>2,459 MiB/s</ins>** |
+| Server CPU per copy | 380 ms | 375 ms | 368 ms | **<ins>328 ms</ins>** |
+| Server-side SHA-256, whole file | not offered | 707 MiB/s | 827 MiB/s | **<ins>1,283 MiB/s</ins>** |
+| Server-side SHA-256, 4 KiB blocks | not offered | 652 MiB/s | 680 MiB/s | **<ins>1,149 MiB/s</ins>** |
+| Peak RSS, idle | 440 KiB | **<ins>392 KiB</ins>** | 476 KiB | 396 KiB |
+| Peak RSS, 1 GiB download | 1,324 KiB | 1,316 KiB | 1,136 KiB | **<ins>720 KiB</ins>** |
+| Memory per extra session | 88 KiB | 88 KiB | **<ins>84 KiB</ins>** | **<ins>84 KiB</ins>** |
+| Binary | **<ins>496 KB</ins>** | 509 KB | 513 KB | 521 KB |
+
+| glibc build | v0.1.0 | v0.2.0 | v0.2.1 | v0.2.2 |
+|---|---|---|---|---|
+| Download | 1,351 MiB/s | **<ins>1,425 MiB/s</ins>** | 1,299 MiB/s | 1,362 MiB/s |
+| Server CPU per download | 445 ms | 429 ms | 456 ms | **<ins>381 ms</ins>** |
+| Upload | 1,661 MiB/s | **<ins>1,662 MiB/s</ins>** | 1,601 MiB/s | 1,616 MiB/s |
+| Server CPU per upload | **<ins>417 ms</ins>** | 440 ms | 435 ms | 457 ms |
+| Server-side copy (`cp`) | 2,126 MiB/s | 2,303 MiB/s | 2,199 MiB/s | **<ins>2,568 MiB/s</ins>** |
+| Server CPU per copy | 414 ms | 376 ms | 378 ms | **<ins>324 ms</ins>** |
+| Server-side SHA-256, whole file | not offered | 484 MiB/s | 455 MiB/s | **<ins>1,292 MiB/s</ins>** |
+| Server-side SHA-256, 4 KiB blocks | not offered | 400 MiB/s | 428 MiB/s | **<ins>1,174 MiB/s</ins>** |
+| Peak RSS, 1 GiB download | 3,340 KiB | 3,356 KiB | 3,336 KiB | **<ins>2,744 KiB</ins>** |
+| Binary | **<ins>381 KB</ins>** | 395 KB | 397 KB | 405 KB |
 
 The best value in each row is in bold and underlined.
 
-The VM was heavily loaded during this run, so its CPU times are about
-four times those measured earlier the same day; compare the columns
-with each other, not with other tables. Download and upload speed
-through `sftp -D` is set by the client on the other end of the pipe and
-stays within the noise (differences below about 10 %); what changed is
-the CPU the server needs for it, and the speed of the work it does on
-its own: hashing (2.5 times faster in v0.2.2) and copying.
+What the tables show:
+
+- **Downloads, static binary**: v0.2.2 needs half the server CPU of
+  v0.2.1 (374 against 748 ms) and is about a fifth faster. Each read
+  used to be copied three times, and musl's `memcpy` made every copy
+  expensive; now it is copied once. The glibc build, whose `memcpy` is
+  faster, saves less (381 against 456 ms).
+- **Downloads and uploads in MiB/s** otherwise stay within the noise
+  (differences below about 10 %): through `sftp -D` the client on the
+  other end of the pipe is the limit, not the server.
+- **Server-side work** got faster in v0.2.2: SHA-256 about 1.5 times
+  (static) and 2.8 times (glibc), copying by 6 % (static) and 17 %
+  (glibc). Before
+  v0.2.2, the static build happened to hash faster than the glibc build
+  despite the same size-optimised code; now both run at the same speed.
+- **Memory** during a download dropped by 0.4 to 0.6 MiB with v0.2.2,
+  as the read buffer is gone. This is a different machine from the CI
+  runner, so compare the memory figures within the table, not with
+  CI's.
 
 **The static release binary, as published.** The figures measured by
 CI for each release, on whatever runner GitHub assigned. The runner
