@@ -9,7 +9,7 @@ use std::io::ErrorKind;
 use std::mem::MaybeUninit;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::attrs::FileAttrs;
@@ -319,25 +319,21 @@ impl Server {
         write_handle: &[u8],
         write_offset: u64,
     ) -> Result<(), Status> {
-        // A zero length means "until end of file".
-        let read_end = if read_len == 0 {
-            u64::MAX
-        } else {
-            read_offset.saturating_add(read_len)
-        };
-        if read_handle == write_handle {
-            // Copying within one file is allowed only between ranges that
-            // cannot overlap.
-            let write_end = write_offset.saturating_add(read_end - read_offset);
-            if read_len == 0 || (write_offset < read_end && read_offset < write_end) {
-                return Err(Status::new(SSH_FX_FAILURE, "Overlapping copy"));
-            }
-        }
-
         let (src, src_path) = match self.handles.get_mut(read_handle) {
             Some(Handle::File { file, path, .. }) => (file.try_clone()?, path.clone()),
             _ => return Err(Status::bad_handle()),
         };
+        let src_meta = src.metadata()?;
+        // Only regular files are copied from (review V3-01). A device such
+        // as /dev/zero never reaches end of file, so a copy "until end of
+        // file" (or of a huge length) from it would keep the session busy
+        // forever, even after the client has gone: this loop does not
+        // read further requests, so it never notices the disconnect.
+        // (/proc and /sys files are regular files and still work.)
+        if !src_meta.is_file() {
+            return Err(Status::new(SSH_FX_FAILURE, "Not a regular file"));
+        }
+
         let Some(Handle::File {
             file: dst,
             path: dst_path,
@@ -347,6 +343,35 @@ impl Server {
         else {
             return Err(Status::bad_handle());
         };
+        let dst_meta = dst.metadata()?;
+
+        // A zero length means "until end of file".
+        let read_end = if read_len == 0 {
+            u64::MAX
+        } else {
+            read_offset.saturating_add(read_len)
+        };
+        // Copying within one file: compared by device and inode, not by
+        // handle (review V3-01), since two handles (or a hard link, or a
+        // symlink) can name the same file. A copy that writes into what
+        // it still has to read would feed itself and grow the file until
+        // the disk is full. So it is allowed only between explicit ranges
+        // that cannot overlap, and never into a handle opened for
+        // appending, whose write position is wherever the file ends.
+        // (OpenSSH refuses every copy within one file; this still allows
+        // the safe cases.)
+        let same_file = read_handle == write_handle
+            || (src_meta.dev() == dst_meta.dev() && src_meta.ino() == dst_meta.ino());
+        if same_file {
+            let write_end = write_offset.saturating_add(read_end.saturating_sub(read_offset));
+            if read_len == 0
+                || is_append_only(dst)
+                || (write_offset < read_end && read_offset < write_end)
+            {
+                return Err(Status::new(SSH_FX_FAILURE, "Overlapping copy"));
+            }
+        }
+
         crate::log_info!(
             "copy-data from {} offset {read_offset} length {read_len} to {} offset {write_offset}",
             Quoted(src_path.as_os_str().as_bytes()),
