@@ -95,3 +95,20 @@ jobs:
             dropbear-bin openssh-client curl ca-certificates procps > /dev/null
       - uses: actions/checkout@v4
       - run: scripts/test-install.sh
+
+  install-script-alpine:
+    # The same test on a system without dpkg-divert, where install.sh moves
+    # an existing sftp-server aside to sftp-server.orig instead, and
+    # --uninstall must move it back (review V3-02). Alpine's Dropbear runs
+    # OpenSSH's sftp-server, which openssh-sftp-server provides, so there
+    # is a file to move aside and to restore.
+    name: install.sh on alpine (no dpkg-divert)
+    runs-on: ubuntu-24.04
+    container: alpine:3.21
+    steps:
+      - name: Install Dropbear, an SSH client and the tools the test uses
+        run: |
+          apk add --no-cache dropbear openssh-client-default openssh-keygen \
+            openssh-sftp-server shadow procps curl ca-certificates
+      - uses: actions/checkout@v4
+      - run: scripts/test-install.sh
