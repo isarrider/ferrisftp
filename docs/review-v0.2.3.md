@@ -12,17 +12,17 @@ published v0.2.3 binary: the four from the [v0.2.0 audit](audit-v0.2.0.md)
 and the three from the [v0.2.2 review](review-v0.2.2.md). It fuzzed 300
 more sessions (8,120 packets; 1,012 sessions and 24,459 packets across
 all reviews) with no crashes, panics, hangs or descriptor leaks. It
-raised five new points. All were reproduced and are fixed in
-[PR #34](https://github.com/isarrider/ferrisftp/pull/34), each with a
+raised five new points. All were reproduced and are fixed in v0.2.4
+([PR #34](https://github.com/isarrider/ferrisftp/pull/34)), each with a
 test that fails without its fix.
 
 | | Finding | Review's rating | Our rating | Status |
 |---|---|---|---|---|
-| V3-01 | `copy-data` from a device "until end of file" never ends; a copy into its own source through a second handle grows the file until the disk is full | Medium | 🟡 Medium: needs a logged-in user, but a full disk affects everyone, and the spinning process outlives the session | ✅ fixed |
-| V3-02 | `install.sh --uninstall` leaves `sftp-server.orig` behind on systems without `dpkg-divert` | Low | 🟡 Low, but leaves Dropbear without SFTP | ✅ fixed |
-| V3-02 | `diverted_to()` matches the path as a regular expression | (part of V3-02) | 🟢 cosmetic: at worst a missing message | ✅ fixed |
-| V3-03 | `date_string` overflows for mtimes near `i64::MAX` | Hygiene | 🟢 debug builds only; no common file system stores such times | ✅ fixed |
-| V3-03 | `~` expanded before `%` escapes in the start directory | Hygiene | 🟢 only for home directories containing `%` | ✅ fixed |
+| V3-01 | `copy-data` from a device "until end of file" never ends; a copy into its own source through a second handle grows the file until the disk is full | Medium | 🟡 Medium: needs a logged-in user, but a full disk affects everyone, and the spinning process outlives the session | ✅ fixed in v0.2.4 |
+| V3-02 | `install.sh --uninstall` leaves `sftp-server.orig` behind on systems without `dpkg-divert` | Low | 🟡 Low, but leaves Dropbear without SFTP | ✅ fixed in v0.2.4 |
+| V3-02 | `diverted_to()` matches the path as a regular expression | (part of V3-02) | 🟢 cosmetic: at worst a missing message | ✅ fixed in v0.2.4 |
+| V3-03 | `date_string` overflows for mtimes near `i64::MAX` | Hygiene | 🟢 debug builds only; no common file system stores such times | ✅ fixed in v0.2.4 |
+| V3-03 | `~` expanded before `%` escapes in the start directory | Hygiene | 🟢 only for home directories containing `%` | ✅ fixed in v0.2.4 |
 
 ### Fixes
 

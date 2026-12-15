@@ -13,18 +13,18 @@ The review confirmed all earlier findings fixed (four from the
 [v0.2.2](review-v0.2.2.md) and [v0.2.3](review-v0.2.3.md) reviews) and
 fuzzed 250 more sessions (1,262 sessions and 32,157 packets across all
 reviews) with no crashes, panics or descriptor leaks. It raised six new
-points in four findings. All were reproduced and are fixed in
-[PR #35](https://github.com/isarrider/ferrisftp/pull/35), each with a
+points in four findings. All were reproduced and are fixed in v0.2.4
+([PR #35](https://github.com/isarrider/ferrisftp/pull/35)), each with a
 test or a reproduction that fails without its fix.
 
 | | Finding | Review's rating | Our rating | Status |
 |---|---|---|---|---|
-| V4-01 | `check-file` on 32-bit targets, **including the `armv6l` and `armv7l` release binaries**: a range of exactly 4 GiB, 8 GiB, ... returns the SHA-256 of zero bytes; a range just past one reads a few bytes per call | High | 🔴 High: a wrong integrity result from the release binaries, without an error | ✅ fixed |
-| V4-02 | `~//etc/passwd` expands to `/etc/passwd` instead of `$HOME/etc/passwd` (`expand-path`, `-d`) | Medium | 🟢 Low: ferrisftp has no jail, so the user could name `/etc/passwd` anyway; a wrong path, not a way out | ✅ fixed |
-| V4-03 | `statvfs` on 32-bit glibc source builds fails on file systems over 16 TiB | Low | 🟢 Low: source builds only, very large file systems only | ✅ fixed |
-| V4-03 | `install.sh` fails where `/usr/local/bin` does not exist | Low | 🟢 Low: minimal systems (OpenWrt, Buildroot) only | ✅ fixed |
-| V4-04 | `strerror` is not thread-safe | Hygiene | 🟢 hygiene: the server is single-threaded; only the library's tests run in threads | ✅ fixed |
-| V4-04 | `copy-data` from a write-only handle reports success when it reads nothing (offset `u64::MAX`) | Hygiene | 🟢 hygiene: nothing is copied, nothing is wrong but the status | ✅ fixed |
+| V4-01 | `check-file` on 32-bit targets, **including the `armv6l` and `armv7l` release binaries**: a range of exactly 4 GiB, 8 GiB, ... returns the SHA-256 of zero bytes; a range just past one reads a few bytes per call | High | 🔴 High: a wrong integrity result from the release binaries, without an error | ✅ fixed in v0.2.4 |
+| V4-02 | `~//etc/passwd` expands to `/etc/passwd` instead of `$HOME/etc/passwd` (`expand-path`, `-d`) | Medium | 🟢 Low: ferrisftp has no jail, so the user could name `/etc/passwd` anyway; a wrong path, not a way out | ✅ fixed in v0.2.4 |
+| V4-03 | `statvfs` on 32-bit glibc source builds fails on file systems over 16 TiB | Low | 🟢 Low: source builds only, very large file systems only | ✅ fixed in v0.2.4 |
+| V4-03 | `install.sh` fails where `/usr/local/bin` does not exist | Low | 🟢 Low: minimal systems (OpenWrt, Buildroot) only | ✅ fixed in v0.2.4 |
+| V4-04 | `strerror` is not thread-safe | Hygiene | 🟢 hygiene: the server is single-threaded; only the library's tests run in threads | ✅ fixed in v0.2.4 |
+| V4-04 | `copy-data` from a write-only handle reports success when it reads nothing (offset `u64::MAX`) | Hygiene | 🟢 hygiene: nothing is copied, nothing is wrong but the status | ✅ fixed in v0.2.4 |
 
 **V4-01 is the one that matters.** Unlike the 32-bit issues of the
 v0.2.2 review, which only affected builds from source on 32-bit glibc,
