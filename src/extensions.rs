@@ -320,6 +320,18 @@ impl Server {
         write_offset: u64,
     ) -> Result<(), Status> {
         let (src, src_path) = match self.handles.get_mut(read_handle) {
+            // A source opened only for writing is refused up front, as for
+            // check-file-handle (review V4-04). Reading from it would fail
+            // with EBADF anyway, but a copy that reads nothing, e.g. one
+            // starting at offset u64::MAX, used to report success.
+            Some(Handle::File {
+                readable: false, ..
+            }) => {
+                return Err(Status::new(
+                    SSH_FX_PERMISSION_DENIED,
+                    "Handle not open for reading",
+                ));
+            }
             Some(Handle::File { file, path, .. }) => (file.try_clone()?, path.clone()),
             _ => return Err(Status::bad_handle()),
         };
@@ -568,8 +580,12 @@ fn expand_path(path: &[u8]) -> Result<PathBuf, Status> {
     sys::expand_tilde(path).ok_or_else(|| Status::new(SSH_FX_NO_SUCH_FILE, "No such user"))
 }
 
+/// The statvfs64 forms are used, not statvfs: on 32-bit glibc, statvfs
+/// has 32-bit block and inode counts and fails with EOVERFLOW on file
+/// systems with more than 2^32 blocks (16 TiB with 4 KiB blocks) or
+/// inodes (review V4-03). On 64-bit targets and musl they are the same.
 #[allow(clippy::unnecessary_cast)] // field types vary between libc targets
-fn statvfs_reply(id: u32, st: &libc::statvfs) -> Vec<u8> {
+fn statvfs_reply(id: u32, st: &libc::statvfs64) -> Vec<u8> {
     let mut flag = 0;
     if st.f_flag & libc::ST_RDONLY != 0 {
         flag |= SSH_FXE_STATVFS_ST_RDONLY;
@@ -595,22 +611,22 @@ fn statvfs_reply(id: u32, st: &libc::statvfs) -> Vec<u8> {
 
 fn statvfs(id: u32, path: &Path) -> OpResult {
     let cpath = cstring(path)?;
-    let mut st = MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: cpath is valid; st is written by statvfs on success.
-    if unsafe { libc::statvfs(cpath.as_ptr(), st.as_mut_ptr()) } != 0 {
+    let mut st = MaybeUninit::<libc::statvfs64>::uninit();
+    // SAFETY: cpath is valid; st is written by statvfs64 on success.
+    if unsafe { libc::statvfs64(cpath.as_ptr(), st.as_mut_ptr()) } != 0 {
         return last_os_error();
     }
-    // SAFETY: statvfs returned 0, so st is initialized.
+    // SAFETY: statvfs64 returned 0, so st is initialized.
     Ok(statvfs_reply(id, &unsafe { st.assume_init() }))
 }
 
 fn fstatvfs(id: u32, file: &File) -> OpResult {
-    let mut st = MaybeUninit::<libc::statvfs>::uninit();
+    let mut st = MaybeUninit::<libc::statvfs64>::uninit();
     // SAFETY: the fd is open for the lifetime of `file`.
-    if unsafe { libc::fstatvfs(file.as_raw_fd(), st.as_mut_ptr()) } != 0 {
+    if unsafe { libc::fstatvfs64(file.as_raw_fd(), st.as_mut_ptr()) } != 0 {
         return last_os_error();
     }
-    // SAFETY: fstatvfs returned 0, so st is initialized.
+    // SAFETY: fstatvfs64 returned 0, so st is initialized.
     Ok(statvfs_reply(id, &unsafe { st.assume_init() }))
 }
 

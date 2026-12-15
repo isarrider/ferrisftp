@@ -79,14 +79,19 @@ Tested:
   `install.sh --uninstall` on systems without `dpkg`, and two small
   edge cases, all fixed since (see the
   [review with our assessment](docs/review-v0.2.3.md)).
+- **Fourth review**: Gemini's follow-up review of `main` after those
+  fixes confirmed them live, fuzzed 250 more sessions (1,262 in all)
+  without a crash, and found that the 32-bit release binaries (`armv6l`,
+  `armv7l`) returned a wrong SHA-256 from `check-file` for ranges of
+  exactly 4 GiB, 8 GiB and so on, plus four smaller issues, all fixed
+  since (see the [review with our assessment](docs/review-v0.2.3-main.md)).
 
 ### Robustness
 
 Each SFTP session runs as the logged-in user, one process per session,
 so only a logged-in user could cause the cases below, and they affected
 that user's own session, except that a full disk affects everyone on
-it. The first four are fixed in v0.2.1, the two `copy-data` cases after
-v0.2.3:
+it. The first four are fixed in v0.2.1, the rest after v0.2.3:
 
 | Finding | Before | Now |
 |---|---|---|
@@ -96,10 +101,12 @@ v0.2.3:
 | Directory listings with very long names (FUSE allows 1,024 bytes) | 100 entries per reply regardless of size | replies split by size; entries carried over, none lost |
 | `copy-data` from a device such as `/dev/zero` "until end of file" | session busy at 100 % CPU forever, even after the client disconnected | refused at once: "Not a regular file" |
 | `copy-data` of a file onto its own end through a second handle, a hard link or appending | file grew until the disk was full | refused: "Overlapping copy" |
+| `check-file` on the 32-bit release binaries (`armv6l`, `armv7l`) for a range of exactly 4 GiB, 8 GiB, ... | SHA-256 of zero bytes; just past such a size, one read per byte or so | correct hash, read in 64 KiB pieces |
 
 Details, ratings and the original reports:
-[docs/audit-v0.2.0.md](docs/audit-v0.2.0.md) and
-[docs/review-v0.2.3.md](docs/review-v0.2.3.md).
+[docs/audit-v0.2.0.md](docs/audit-v0.2.0.md),
+[docs/review-v0.2.3.md](docs/review-v0.2.3.md) and
+[docs/review-v0.2.3-main.md](docs/review-v0.2.3-main.md).
 
 Every reply is now at most 256 KiB, the limit advertised in
 `limits@openssh.com`: handlers bound their own replies, and a final
