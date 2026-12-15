@@ -261,6 +261,12 @@ fn expand_path_and_home_directory() {
         w.string(b"~/not-yet-there");
     });
     assert_eq!(name_path(&r), home.join("not-yet-there"));
+    // Extra slashes after ~ stay inside the home directory, as in
+    // OpenSSH; "~//etc" used to become "/etc" (review V4-02).
+    let r = c.ext("expand-path@openssh.com", |w| {
+        w.string(b"~//not-yet-there");
+    });
+    assert_eq!(name_path(&r), home.join("not-yet-there"));
     let r = c.ext("expand-path@openssh.com", |w| {
         w.string(b"~no-such-user-ferrisftp");
     });

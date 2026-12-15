@@ -101,6 +101,11 @@ pub fn expand_tilde(path: &[u8]) -> Option<PathBuf> {
         Some(i) => (&rest[..i], &rest[i + 1..]),
         None => (rest, &b""[..]),
     };
+    // Skip any further slashes, as OpenSSH's tilde_expand does
+    // (strspn(path, "/")). Otherwise "~//etc" leaves the tail "/etc",
+    // an absolute path, and Path::join drops the home directory for it,
+    // giving "/etc" instead of "$HOME/etc" (review V4-02).
+    let tail = &tail[tail.iter().take_while(|&&b| b == b'/').count()..];
     let home = if user.is_empty() {
         current_home()
     } else {
@@ -173,6 +178,27 @@ mod tests {
         let mut c = NameCache::default();
         assert_eq!(c.user(0), Some("root"));
         assert_eq!(c.user(4_000_000_000), None);
+    }
+
+    #[test]
+    fn tilde_with_several_slashes_stays_in_home() {
+        // Review V4-02: "~//etc" expanded to "/etc", since the tail
+        // "/etc" is absolute and Path::join then drops the home.
+        let home = current_home().unwrap();
+        let root = passwd_by_uid(0).unwrap().home;
+        for (input, want) in [
+            ("~//etc/passwd", home.join("etc/passwd")),
+            ("~///sub//x", home.join("sub//x")),
+            ("~//", home.clone()),
+            ("~///", home.clone()),
+            ("~/x", home.join("x")),
+            ("~root//etc/hostname", root.join("etc/hostname")),
+            ("~root///", root.clone()),
+        ] {
+            assert_eq!(expand_tilde(input.as_bytes()).unwrap(), want, "{input}");
+        }
+        // Paths without a leading tilde stay as they are.
+        assert_eq!(expand_tilde(b"//etc").unwrap(), PathBuf::from("//etc"));
     }
 
     #[test]
