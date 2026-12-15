@@ -131,7 +131,10 @@ fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "download of SHA256SUMS failed
 echo "checksum verified"
 
 # install(1) replaces the file instead of writing into it, so this also
-# works while a session is still running the old binary.
+# works while a session is still running the old binary. Its directory
+# may not exist yet on minimal systems (OpenWrt, Buildroot) without a
+# /usr/local/bin (review V4-03).
+mkdir -p "$(dirname "$BIN")"
 install -m 755 "$tmp/ferrisftp-$arch" "$BIN"
 echo "installed $("$BIN" -V) as $BIN"
 
