@@ -16,7 +16,7 @@ over stdin/stdout. That keeps the code small and the attack surface narrow.
 
 ## Status
 
-Ready for use. [v0.2.3](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.3)
+Ready for use. [v0.2.4](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.4)
 implements everything listed below and has passed every test level,
 including real hardware.
 
@@ -41,7 +41,7 @@ Implemented:
 
 Tested:
 
-- **Unit and integration tests**: 83 tests covering every request, the
+- **Unit and integration tests**: 91 tests covering every request, the
   extensions, the command-line options and logging, plus two fuzz
   targets.
 - **Every release binary on its oldest CPU**: CI runs the full test
@@ -77,21 +77,21 @@ Tested:
   fixes live, fuzzed 300 more sessions (1,012 in all) without a crash,
   and found two ways to make `copy-data` run forever, a gap in
   `install.sh --uninstall` on systems without `dpkg`, and two small
-  edge cases, all fixed since (see the
+  edge cases, all fixed in v0.2.4 (see the
   [review with our assessment](docs/review-v0.2.3.md)).
 - **Fourth review**: Gemini's follow-up review of `main` after those
   fixes confirmed them live, fuzzed 250 more sessions (1,262 in all)
   without a crash, and found that the 32-bit release binaries (`armv6l`,
   `armv7l`) returned a wrong SHA-256 from `check-file` for ranges of
   exactly 4 GiB, 8 GiB and so on, plus four smaller issues, all fixed
-  since (see the [review with our assessment](docs/review-v0.2.3-main.md)).
+  in v0.2.4 (see the [review with our assessment](docs/review-v0.2.3-main.md)).
 
 ### Robustness
 
 Each SFTP session runs as the logged-in user, one process per session,
 so only a logged-in user could cause the cases below, and they affected
 that user's own session, except that a full disk affects everyone on
-it. The first four are fixed in v0.2.1, the rest after v0.2.3:
+it. The first four are fixed in v0.2.1, the rest in v0.2.4:
 
 | Finding | Before | Now |
 |---|---|---|
@@ -121,21 +121,21 @@ deliberate.
 
 **The release binaries** are static, so they need nothing else on the
 system. Each one is tested in CI under QEMU emulating the oldest CPU it
-supports. Sizes of the [v0.2.3](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.3) release binaries:
+supports. Sizes of the [v0.2.4](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.4) release binaries:
 
-| Binary | Size (v0.2.3) | Tested on |
+| Binary | Size (v0.2.4) | Tested on |
 |---|---|---|
-| `ferrisftp-armv6l` | 464 KB (464,008 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
-| `ferrisftp-armv7l` | 426 KB (425,508 bytes) | Cortex-A7 (Raspberry Pi 2) |
-| `ferrisftp-aarch64` | 457 KB (457,368 bytes) | Cortex-A53 (Raspberry Pi 3) |
+| `ferrisftp-armv6l` | 464 KB (464,416 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
+| `ferrisftp-armv7l` | 426 KB (425,980 bytes) | Cortex-A7 (Raspberry Pi 2) |
+| `ferrisftp-aarch64` | 458 KB (457,872 bytes) | Cortex-A53 (Raspberry Pi 3) |
 | `ferrisftp-x86_64` | 521 KB (520,936 bytes) | x86_64 |
-| `ferrisftp-riscv64` | 447 KB (447,264 bytes) | RV64GC |
+| `ferrisftp-riscv64` | 448 KB (447,584 bytes) | RV64GC |
 
 **Compared with Green End and OpenSSH's sftp-server**, all four measured
 on the v0.2.2 code in the same CI run on x86_64 (Intel Xeon 6975P-C,
-4 CPUs). v0.2.3 changes nothing these figures measure (its fixes are for
-32-bit glibc builds and rare edge cases), and its binaries are within
-1 KB of v0.2.2's. The OpenSSH `sftp` client starts each server directly, without
+4 CPUs). v0.2.3 and v0.2.4 change nothing these figures measure (their
+fixes, from the reviews, are for 32-bit builds and rare edge cases),
+and their binaries are within 2 KB of v0.2.2's. The OpenSSH `sftp` client starts each server directly, without
 an SSH connection, so the server itself is measured; transfers use a
 1 GiB file, median of 5 runs.
 
@@ -165,7 +165,7 @@ release, and all release binaries measured together on one machine:
 All figures, and why there are two views:
 [docs/footprint.md, Over time](docs/footprint.md#over-time).
 
-In v0.2.3 the server is 2,251 lines of Rust (without comments, blanks
+In v0.2.4 the server is 2,276 lines of Rust (without comments, blanks
 and tests). Its dependencies are `libc` and RustCrypto's `sha2`, which
 server-side hashing brought in with v0.2.0.
 
@@ -218,7 +218,7 @@ that path (such as `openssh-sftp-server`), its file is moved aside with
 script again updates ferrisftp.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.3  # a specific release
+curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.4  # a specific release
 curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --uninstall       # undo everything
 ```
 

@@ -64,7 +64,7 @@ though no data on the server is at risk.
   - On 32-bit glibc source builds, `statvfs` uses 32-bit block counts,
     so `df` on a file system of more than 16 TiB (with 4 KiB blocks)
     cannot be reported correctly there. musl's counts are 64-bit, so the release binaries are
-    not affected. (Fixed after v0.2.3 with `statvfs64`, see the
+    not affected. (Fixed in v0.2.4 with `statvfs64`, see the
     [follow-up review](review-v0.2.3-main.md).)
   - On every 32-bit target, including the `armv6l` and `armv7l` release
     binaries, the Rust `libc` crate uses a 32-bit `time_t` by default.
