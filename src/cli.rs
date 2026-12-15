@@ -145,11 +145,24 @@ pub fn expand_start_dir(template: &str) -> Result<PathBuf, UsageError> {
     // SAFETY: getuid has no failure modes.
     let uid = unsafe { libc::getuid() };
     let me = sys::passwd_by_uid(uid);
+    expand_start_dir_with(template, me.as_ref(), sys::expand_tilde)
+}
 
-    let tilde = sys::expand_tilde(template.as_bytes())
-        .ok_or_else(|| UsageError(format!("no such user in '{template}'")))?;
+/// [`expand_start_dir`] with the user and the tilde expansion passed in,
+/// so tests can use a home directory that contains `%`.
+///
+/// The `%` escapes are expanded first and `~` last, like OpenSSH
+/// (`tilde_expand_filename(percent_expand(...))`). The other way round, a
+/// home directory containing `%` that `~` had put in would be read as
+/// escapes, and fail with "unknown escape" (review V3-03). Text that an
+/// escape puts in (`%d`, `%u`) is never read as escapes again either.
+fn expand_start_dir_with(
+    template: &str,
+    me: Option<&sys::PasswdEntry>,
+    expand_tilde: impl Fn(&[u8]) -> Option<PathBuf>,
+) -> Result<PathBuf, UsageError> {
     let mut out = Vec::new();
-    let mut bytes = tilde.as_os_str().as_bytes().iter().copied();
+    let mut bytes = template.as_bytes().iter().copied();
     while let Some(b) = bytes.next() {
         if b != b'%' {
             out.push(b);
@@ -159,23 +172,20 @@ pub fn expand_start_dir(template: &str) -> Result<PathBuf, UsageError> {
             Some(b'%') => out.push(b'%'),
             Some(b'd') => {
                 let home = me
-                    .as_ref()
                     .map(|p| p.home.clone())
                     .or_else(sys::current_home)
                     .ok_or_else(|| UsageError("cannot determine home directory".into()))?;
                 out.extend_from_slice(home.as_os_str().as_bytes());
             }
             Some(b'u') => {
-                let name = me
-                    .as_ref()
-                    .ok_or_else(|| UsageError("cannot determine user name".into()))?;
+                let name = me.ok_or_else(|| UsageError("cannot determine user name".into()))?;
                 out.extend_from_slice(name.name.as_bytes());
             }
             Some(other) => return err(format!("unknown escape '%{}'", other as char)),
             None => return err("start directory ends with '%'"),
         }
     }
-    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&out)))
+    expand_tilde(&out).ok_or_else(|| UsageError(format!("no such user in '{template}'")))
 }
 
 #[cfg(test)]
@@ -251,5 +261,28 @@ mod tests {
         assert_eq!(expand_start_dir("/a%%b").unwrap(), PathBuf::from("/a%b"));
         assert!(expand_start_dir("/a%x").is_err());
         assert!(expand_start_dir("/a%").is_err());
+    }
+
+    #[test]
+    fn start_dir_home_containing_percent() {
+        // Review V3-03: `~` used to be expanded before the escapes, so a
+        // home directory containing `%` was then read as an escape.
+        let me = sys::PasswdEntry {
+            name: "alex".into(),
+            home: PathBuf::from("/home/a%b"),
+        };
+        // Like sys::expand_tilde for this user: paths without `~` stay.
+        let tilde = |p: &[u8]| {
+            let p = std::str::from_utf8(p).unwrap();
+            Some(PathBuf::from(match p.strip_prefix('~') {
+                Some(rest) => format!("/home/a%b{rest}"),
+                None => p.to_string(),
+            }))
+        };
+        let expand = |t| expand_start_dir_with(t, Some(&me), tilde);
+        assert_eq!(expand("~/x").unwrap(), PathBuf::from("/home/a%b/x"));
+        assert_eq!(expand("%d/x").unwrap(), PathBuf::from("/home/a%b/x"));
+        assert_eq!(expand("~/%u").unwrap(), PathBuf::from("/home/a%b/alex"));
+        assert_eq!(expand("~/100%%").unwrap(), PathBuf::from("/home/a%b/100%"));
     }
 }

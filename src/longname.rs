@@ -51,7 +51,10 @@ fn date_string(mtime: i64) -> String {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let fmt: &CStr = if mtime + SIX_MONTHS > now && mtime <= now {
+    // saturating_add: an mtime near i64::MAX (only possible on a file
+    // system that stores such times) would overflow, which panics in debug
+    // builds (review V3-03). Saturated, it simply counts as "not recent".
+    let fmt: &CStr = if mtime.saturating_add(SIX_MONTHS) > now && mtime <= now {
         c"%b %e %H:%M"
     } else {
         c"%b %e  %Y"
@@ -105,5 +108,14 @@ mod tests {
         assert_eq!(mode_string(0o041777), "drwxrwxrwt");
         assert_eq!(mode_string(0o120777), "lrwxrwxrwx");
         assert_eq!(mode_string(0o102644), "-rw-r-Sr--");
+    }
+
+    #[test]
+    fn extreme_dates_do_not_panic() {
+        // Review V3-03: `mtime + SIX_MONTHS` overflowed for mtimes near
+        // i64::MAX, a panic in debug builds (which the tests are).
+        for t in [i64::MAX, i64::MAX - 1, i64::MIN, 0, -1] {
+            assert!(!date_string(t).is_empty());
+        }
     }
 }

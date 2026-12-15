@@ -29,7 +29,8 @@ Implemented:
   `home-directory`, `users-groups-by-id`
 - Server-side copy (`copy-data`, used by OpenSSH sftp's `cp`): the
   file is copied by the kernel without crossing the network, instantly
-  on file systems that can share blocks (Btrfs, XFS)
+  on file systems that can share blocks (Btrfs, XFS); from regular
+  files only, and never into the part of a file it is still reading
 - Server-side hashing (`check-file`) with SHA-256, used by WinSCP's
   checksum feature (since v0.2.0, see
   [Server-side hashing](#server-side-hashing))
@@ -72,12 +73,20 @@ Tested:
   portability bug for 32-bit glibc builds from source (the release
   binaries are not affected) and three small issues, all fixed in
   v0.2.3 (see the [review with our assessment](docs/review-v0.2.2.md)).
+- **Third review**: Gemini's review of v0.2.3 confirmed all earlier
+  fixes live, fuzzed 300 more sessions (1,012 in all) without a crash,
+  and found two ways to make `copy-data` run forever, a gap in
+  `install.sh --uninstall` on systems without `dpkg`, and two small
+  edge cases, all fixed since (see the
+  [review with our assessment](docs/review-v0.2.3.md)).
 
 ### Robustness
 
 Each SFTP session runs as the logged-in user, one process per session,
-so the cases below only ever affected the session of the user causing
-them. They are fixed in v0.2.1:
+so only a logged-in user could cause the cases below, and they affected
+that user's own session, except that a full disk affects everyone on
+it. The first four are fixed in v0.2.1, the two `copy-data` cases after
+v0.2.3:
 
 | Finding | Before | Now |
 |---|---|---|
@@ -85,9 +94,12 @@ them. They are fixed in v0.2.1:
 | `users-groups-by-id` with tens of thousands of ids | reply up to 2.3 MiB, past the 256 KiB packet limit; the session's name cache grew without bound | "Reply too large"; cache capped at 1,024 entries |
 | `check-file-handle` on an empty file opened write-only | hash of zero bytes | "Handle not open for reading" |
 | Directory listings with very long names (FUSE allows 1,024 bytes) | 100 entries per reply regardless of size | replies split by size; entries carried over, none lost |
+| `copy-data` from a device such as `/dev/zero` "until end of file" | session busy at 100 % CPU forever, even after the client disconnected | refused at once: "Not a regular file" |
+| `copy-data` of a file onto its own end through a second handle, a hard link or appending | file grew until the disk was full | refused: "Overlapping copy" |
 
-Details, ratings and the original report:
-[docs/audit-v0.2.0.md](docs/audit-v0.2.0.md).
+Details, ratings and the original reports:
+[docs/audit-v0.2.0.md](docs/audit-v0.2.0.md) and
+[docs/review-v0.2.3.md](docs/review-v0.2.3.md).
 
 Every reply is now at most 256 KiB, the limit advertised in
 `limits@openssh.com`: handlers bound their own replies, and a final

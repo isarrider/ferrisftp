@@ -252,6 +252,13 @@ the kernel without sharing blocks (same 2-CPU VM, glibc, median of 7):
 The binary grew by 704 bytes. Reflinks on Btrfs or XFS were not
 measured here; with them the time no longer depends on the file size.
 
+Since the [v0.2.3 review](review-v0.2.3.md), a copy must also end: the
+source must be a regular file (a device such as `/dev/zero` never
+reaches its end), and a copy within one file, recognised by device and
+inode rather than by handle, is allowed only between explicit ranges
+that cannot overlap, so it can never feed its own source. `/proc` and
+`/sys` files are regular files and can still be copied.
+
 ## Over time
 
 How ferrisftp's performance changed from release to release. Two views,

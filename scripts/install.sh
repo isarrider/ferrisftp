@@ -52,8 +52,10 @@ sftp_path() {
 }
 
 # The diverted (moved-aside) location of a package's file, if any.
+# grep -Fx compares the whole line literally: as a regular expression,
+# the dots in a path would match any character.
 diverted_to() {
-    dpkg-divert --truename "$1" 2> /dev/null | grep -v "^$1\$" || true
+    dpkg-divert --truename "$1" 2> /dev/null | grep -Fxv "$1" || true
 }
 
 uninstall() {
@@ -70,6 +72,14 @@ uninstall() {
         else
             echo "removed the dpkg diversion of $path"
         fi
+    fi
+    # Without dpkg-divert (Alpine, Arch, OpenWrt, ...), installing moved an
+    # existing file aside to $path.orig instead: put it back, unless
+    # something else has taken its place since (review V3-02).
+    if [ -n "$path" ] && [ ! -e "$path" ] && [ ! -L "$path" ] &&
+        { [ -e "$path.orig" ] || [ -L "$path.orig" ]; }; then
+        mv "$path.orig" "$path"
+        echo "restored $path from $path.orig"
     fi
     if [ -e "$BIN" ]; then
         rm -f "$BIN"
