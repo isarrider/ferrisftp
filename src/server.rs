@@ -1,6 +1,6 @@
 //! Request dispatch and the SFTP v3 operations.
 
-use std::ffi::{CStr, CString, OsStr};
+use std::ffi::{CString, OsStr};
 use std::fs::{self, DirBuilder, File, FileTimes};
 use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -66,14 +66,19 @@ impl From<io::Error> for Status {
 
 /// Human-readable error text without Rust's " (os error N)" suffix.
 fn error_message(e: &io::Error) -> String {
+    // std's message for an OS error is strerror_r's text followed by
+    // " (os error N)"; SFTP clients get just the text, as from OpenSSH.
+    // This used to call strerror directly, which is not thread-safe
+    // (glibc formats unknown error numbers into a shared buffer); the
+    // server is single-threaded, but the library's tests are not
+    // (review V4-04). strerror_r, which std uses, has no such problem.
+    let text = e.to_string();
     match e.raw_os_error() {
-        Some(errno) => {
-            // SAFETY: strerror returns a valid NUL-terminated string. We are
-            // single-threaded here, so its static buffer is not shared.
-            let s = unsafe { CStr::from_ptr(libc::strerror(errno)) };
-            s.to_string_lossy().into_owned()
-        }
-        None => e.to_string(),
+        Some(code) => match text.strip_suffix(&format!(" (os error {code})")) {
+            Some(plain) => plain.to_owned(),
+            None => text,
+        },
+        None => text,
     }
 }
 
@@ -1026,6 +1031,23 @@ mod tests {
         seen.sort();
         assert_eq!(seen, [".", "..", "a", "b", "c"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn os_error_messages_are_plain() {
+        // Review V4-04: built from std's message now, not strerror.
+        let msg = |errno| error_message(&io::Error::from_raw_os_error(errno));
+        assert_eq!(msg(libc::ENOENT), "No such file or directory");
+        assert_eq!(msg(libc::EACCES), "Permission denied");
+        // An unknown error number still gives some text, no suffix.
+        let unknown = msg(99_999);
+        assert!(
+            !unknown.is_empty() && !unknown.contains("os error"),
+            "{unknown}"
+        );
+        // Errors that are not OS errors keep their own message.
+        let other = io::Error::other("custom");
+        assert_eq!(error_message(&other), "custom");
     }
 
     #[test]
