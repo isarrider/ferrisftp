@@ -320,6 +320,18 @@ impl Server {
         write_offset: u64,
     ) -> Result<(), Status> {
         let (src, src_path) = match self.handles.get_mut(read_handle) {
+            // A source opened only for writing is refused up front, as for
+            // check-file-handle (review V4-04). Reading from it would fail
+            // with EBADF anyway, but a copy that reads nothing, e.g. one
+            // starting at offset u64::MAX, used to report success.
+            Some(Handle::File {
+                readable: false, ..
+            }) => {
+                return Err(Status::new(
+                    SSH_FX_PERMISSION_DENIED,
+                    "Handle not open for reading",
+                ));
+            }
             Some(Handle::File { file, path, .. }) => (file.try_clone()?, path.clone()),
             _ => return Err(Status::bad_handle()),
         };

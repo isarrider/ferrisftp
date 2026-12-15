@@ -968,6 +968,35 @@ mod tests {
     }
 
     #[test]
+    fn copy_data_refuses_write_only_source() {
+        // Review V4-04: a copy that reads nothing from a write-only
+        // handle, here one starting at offset u64::MAX, reported success.
+        let dir = std::env::temp_dir();
+        let src = dir.join(format!("ferrisftp-wo-src-{}", std::process::id()));
+        let dst = dir.join(format!("ferrisftp-wo-dst-{}", std::process::id()));
+        std::fs::write(&src, b"data").unwrap();
+        let mut s = initialised();
+        let wo = open_handle(&mut s, &src, SSH_FXF_WRITE);
+        let rd = open_handle(&mut s, &dst, SSH_FXF_READ | SSH_FXF_WRITE | SSH_FXF_CREAT);
+        for offset in [u64::MAX, 0] {
+            let mut body = string(b"copy-data");
+            body.extend_from_slice(&string(&wo));
+            body.extend_from_slice(&offset.to_be_bytes());
+            body.extend_from_slice(&0u64.to_be_bytes());
+            body.extend_from_slice(&string(&rd));
+            body.extend_from_slice(&0u64.to_be_bytes());
+            let reply = request(&mut s, SSH_FXP_EXTENDED, 3, &body);
+            assert_eq!(
+                &reply[9..13],
+                &SSH_FX_PERMISSION_DENIED.to_be_bytes(),
+                "offset {offset}"
+            );
+        }
+        std::fs::remove_file(src).unwrap();
+        std::fs::remove_file(dst).unwrap();
+    }
+
+    #[test]
     fn copy_data_counts_bytes() {
         // Review V2-02: copy-data did not add to the byte counters that
         // the close log line reports.
