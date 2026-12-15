@@ -126,8 +126,14 @@ pub fn hash_file(
 
 /// Length of the read buffer for hashing `range` bytes: one CHUNK, or
 /// the whole range if it is smaller, and at least 1.
+///
+/// Clamped while still u64, and only then cast: the result is at most
+/// CHUNK, so the cast cannot lose anything. Casting first, as before
+/// (review V4-01), wrapped modulo 4 GiB on 32-bit targets, where usize is
+/// 32 bits: a range of exactly 4 GiB gave a 0-byte buffer and the hash of
+/// nothing.
 fn read_buf_len(range: u64) -> usize {
-    CHUNK.min(range.max(1) as usize)
+    range.clamp(1, CHUNK as u64) as usize
 }
 
 #[cfg(test)]
