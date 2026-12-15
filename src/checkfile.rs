@@ -83,7 +83,7 @@ pub fn hash_file(
     }
 
     let mut out = Vec::with_capacity(output as usize);
-    let mut buf = vec![0u8; CHUNK.min(range.max(1) as usize)];
+    let mut buf = vec![0u8; read_buf_len(range)];
     let mut hasher = Sha256::new();
     let mut in_block = 0u64;
     let mut pos = start;
@@ -122,6 +122,12 @@ pub fn hash_file(
         out.extend_from_slice(&hasher.finalize());
     }
     Ok(out)
+}
+
+/// Length of the read buffer for hashing `range` bytes: one CHUNK, or
+/// the whole range if it is smaller, and at least 1.
+fn read_buf_len(range: u64) -> usize {
+    CHUNK.min(range.max(1) as usize)
 }
 
 #[cfg(test)]
@@ -229,6 +235,32 @@ mod tests {
             assert_eq!(got, want, "start {start} len {len} block {block}");
         }
         std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn read_buffer_for_ranges_past_4_gib() {
+        // Review V4-01: the range was cast to usize before being clamped
+        // to CHUNK. On 32-bit targets (the armv6l and armv7l releases, and
+        // the i686 CI job) that wraps modulo 4 GiB: a range of exactly
+        // 4 GiB gave a 0-byte buffer, so hash_file stopped at once and
+        // returned the hash of nothing; 4 GiB + 1 gave a 1-byte buffer,
+        // one pread per byte. On 64-bit targets this test passes either
+        // way; the i686 CI job is the one that tells.
+        let chunk = CHUNK as u64;
+        for (range, want) in [
+            (0, 1),
+            (1, 1),
+            (1000, 1000),
+            (chunk, CHUNK),
+            (chunk + 1, CHUNK),
+            (4 << 30, CHUNK),
+            ((4 << 30) + 1, CHUNK),
+            ((4 << 30) + 1000, CHUNK),
+            (8 << 30, CHUNK),
+            (u64::MAX, CHUNK),
+        ] {
+            assert_eq!(read_buf_len(range), want, "range {range}");
+        }
     }
 
     #[test]
