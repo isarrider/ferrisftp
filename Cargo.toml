@@ -12,7 +12,10 @@ categories = ["command-line-utilities", "network-programming"]
 
 [dependencies]
 libc = "0.2"
-sha2 = "0.10"
+# 0.11 or later: before that, sha2 used the SHA instructions of 64-bit ARM
+# only with an extra feature, which was easy to miss (it needed a C
+# compiler, too). The default features are for things we do not use.
+sha2 = { version = "0.11", default-features = false }
 
 [profile.release]
 opt-level = "z"
@@ -28,6 +31,7 @@ strip = true
 # software SHA-256 (boards without SHA instructions: Raspberry Pi 1-4,
 # 32-bit ARM, RISC-V) gets about 2.4 times faster for about 6.5 KB.
 # CPUs with SHA instructions (x86 SHA-NI, ARMv8 SHA2) are detected at run
-# time by sha2 itself and use those either way.
+# time by sha2 itself and use those either way. The CI job "hashing uses
+# the CPU's SHA instructions" checks that this really happens.
 [profile.release.package.sha2]
 opt-level = 3
