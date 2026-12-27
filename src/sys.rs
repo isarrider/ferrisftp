@@ -5,8 +5,40 @@ use std::ffi::{CStr, CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
-/// Size of the scratch buffer for the reentrant passwd/group calls.
+/// First size of the scratch buffer for the reentrant passwd/group calls;
+/// enough for any ordinary entry.
 const BUF_LEN: usize = 16 * 1024;
+
+/// Largest scratch buffer we try, enough for a group with well over
+/// 100,000 members. The limit keeps a broken name service that always
+/// answers ERANGE from making us allocate without end.
+const MAX_BUF_LEN: usize = 16 * 1024 * 1024;
+
+/// Run one of the reentrant passwd/group calls, giving it a larger buffer
+/// for as long as it answers ERANGE, "the buffer is too small". Returns
+/// its last return value.
+///
+/// A group's entry holds the names of all its members, so its size has no
+/// fixed limit. With a fixed 16 KiB buffer, a group with some 1,500
+/// members or more was treated as having no name, and `ls -l` showed its
+/// number (v0.2.4 code review, finding 7).
+///
+/// `call` stores its results in the buffer, so the buffer stays with the
+/// caller, who can then still read them.
+fn with_growing_buffer(
+    buf: &mut Vec<libc::c_char>,
+    mut call: impl FnMut(&mut [libc::c_char]) -> libc::c_int,
+) -> libc::c_int {
+    buf.resize(BUF_LEN, 0);
+    loop {
+        let rc = call(buf);
+        if rc != libc::ERANGE || buf.len() >= MAX_BUF_LEN {
+            return rc;
+        }
+        let larger = buf.len() * 4;
+        buf.resize(larger.min(MAX_BUF_LEN), 0);
+    }
+}
 
 /// The passwd fields we use.
 pub struct PasswdEntry {
@@ -29,12 +61,14 @@ unsafe fn passwd_entry(pwd: &libc::passwd) -> Option<PasswdEntry> {
 }
 
 pub fn passwd_by_uid(uid: u32) -> Option<PasswdEntry> {
-    let mut buf = vec![0 as libc::c_char; BUF_LEN];
+    let mut buf = Vec::new();
     // SAFETY: an all-zero passwd is a valid value to pass for filling in.
     let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
     let mut result: *mut libc::passwd = std::ptr::null_mut();
-    // SAFETY: all pointers refer to live, correctly sized buffers.
-    let rc = unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut result) };
+    let rc = with_growing_buffer(&mut buf, |buf| {
+        // SAFETY: all pointers refer to live, correctly sized buffers.
+        unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut result) }
+    });
     if rc != 0 || result.is_null() {
         return None;
     }
@@ -44,20 +78,22 @@ pub fn passwd_by_uid(uid: u32) -> Option<PasswdEntry> {
 
 pub fn passwd_by_name(name: &[u8]) -> Option<PasswdEntry> {
     let cname = CString::new(name).ok()?;
-    let mut buf = vec![0 as libc::c_char; BUF_LEN];
+    let mut buf = Vec::new();
     // SAFETY: an all-zero passwd is a valid value to pass for filling in.
     let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
     let mut result: *mut libc::passwd = std::ptr::null_mut();
-    // SAFETY: all pointers refer to live, correctly sized buffers.
-    let rc = unsafe {
-        libc::getpwnam_r(
-            cname.as_ptr(),
-            &mut pwd,
-            buf.as_mut_ptr(),
-            buf.len(),
-            &mut result,
-        )
-    };
+    let rc = with_growing_buffer(&mut buf, |buf| {
+        // SAFETY: all pointers refer to live, correctly sized buffers.
+        unsafe {
+            libc::getpwnam_r(
+                cname.as_ptr(),
+                &mut pwd,
+                buf.as_mut_ptr(),
+                buf.len(),
+                &mut result,
+            )
+        }
+    });
     if rc != 0 || result.is_null() {
         return None;
     }
@@ -66,12 +102,14 @@ pub fn passwd_by_name(name: &[u8]) -> Option<PasswdEntry> {
 }
 
 pub fn group_name(gid: u32) -> Option<String> {
-    let mut buf = vec![0 as libc::c_char; BUF_LEN];
+    let mut buf = Vec::new();
     // SAFETY: an all-zero group is a valid value to pass for filling in.
     let mut grp: libc::group = unsafe { std::mem::zeroed() };
     let mut result: *mut libc::group = std::ptr::null_mut();
-    // SAFETY: all pointers refer to live, correctly sized buffers.
-    let rc = unsafe { libc::getgrgid_r(gid, &mut grp, buf.as_mut_ptr(), buf.len(), &mut result) };
+    let rc = with_growing_buffer(&mut buf, |buf| {
+        // SAFETY: all pointers refer to live, correctly sized buffers.
+        unsafe { libc::getgrgid_r(gid, &mut grp, buf.as_mut_ptr(), buf.len(), &mut result) }
+    });
     if rc != 0 || result.is_null() || grp.gr_name.is_null() {
         return None;
     }
@@ -166,6 +204,35 @@ impl NameCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lookup_buffer_grows_until_the_entry_fits() {
+        // An entry that needs 100,000 bytes, like a very large group.
+        let mut buf = Vec::new();
+        let rc = with_growing_buffer(
+            &mut buf,
+            |b| {
+                if b.len() < 100_000 { libc::ERANGE } else { 0 }
+            },
+        );
+        assert_eq!(rc, 0);
+        assert!(buf.len() >= 100_000);
+
+        // Any other result, good or bad, is returned at once.
+        for want in [0, libc::EIO] {
+            let mut calls = 0;
+            let rc = with_growing_buffer(&mut Vec::new(), |_| {
+                calls += 1;
+                want
+            });
+            assert_eq!((rc, calls), (want, 1));
+        }
+
+        // A lookup that never fits ends at the limit.
+        let mut buf = Vec::new();
+        let rc = with_growing_buffer(&mut buf, |_| libc::ERANGE);
+        assert_eq!((rc, buf.len()), (libc::ERANGE, MAX_BUF_LEN));
+    }
 
     #[test]
     fn root_lookups() {
