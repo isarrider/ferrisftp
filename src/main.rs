@@ -51,6 +51,8 @@ fn main() -> ExitCode {
     }
 
     let mut server = Server::with_policy(opts.policy);
+    // Fd 1, stdout, is where the replies go.
+    server.stop_when(|| ferrisftp::sys::peer_gone(1));
     // Use the raw descriptors: std's stdout is line-buffered and would
     // flush at every newline byte in file data. run() does its own
     // buffering.

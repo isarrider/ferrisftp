@@ -283,6 +283,71 @@ fn file_names_cannot_forge_log_lines() {
     );
 }
 
+/// A check-file-name request for the SHA-256 of all of `path`.
+fn hash_request(path: &Path) -> Vec<u8> {
+    let mut w = Writer::new(SSH_FXP_EXTENDED);
+    w.u32(1)
+        .string(b"check-file-name")
+        .string(path.as_os_str().as_encoded_bytes())
+        .string(b"sha256")
+        .u64(0)
+        .u64(0)
+        .u32(0);
+    w.finish()
+}
+
+#[test]
+fn hashing_stops_when_the_client_disconnects() {
+    // Hashing a large file reads no requests and writes no replies, so the
+    // server used to go on for hours after the client had gone. This file
+    // is sparse and takes no disk space, but hashing its 1 TiB of zeros
+    // would take many minutes.
+    let t = TempDir::new();
+    let big = t.path("big");
+    fs::File::create(&big).unwrap().set_len(1 << 40).unwrap();
+    let mut child = Command::new(BIN)
+        .args(["-e", "-l", "INFO"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(&init_packet()).unwrap();
+    stdin.write_all(&hash_request(&big)).unwrap();
+
+    // Still busy while the client is there.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none());
+
+    // The client disconnects: the SSH server closes both pipes.
+    drop(stdin);
+    drop(child.stdout.take());
+    for _ in 0..100 {
+        if child.try_wait().unwrap().is_some() {
+            let out = child.wait_with_output().unwrap();
+            let log = String::from_utf8(out.stderr).unwrap();
+            assert!(log.contains("client disconnected"), "{log}");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    child.kill().unwrap();
+    panic!("still hashing 10 s after the client disconnected");
+}
+
+#[test]
+fn closing_only_the_input_does_not_stop_hashing() {
+    // `session` closes stdin right after the requests but keeps reading,
+    // like `printf ... | ferrisftp`. The reply must still come. 32 MiB is
+    // several times the interval at which the server checks.
+    let t = TempDir::new();
+    let f = t.path("f");
+    fs::File::create(&f).unwrap().set_len(32 << 20).unwrap();
+    let replies = session(&[], vec![hash_request(&f)]);
+    assert_eq!(replies[0].0, SSH_FXP_EXTENDED_REPLY);
+}
+
 #[test]
 fn invalid_log_options() {
     for args in [&["-l", "LOUD"][..], &["-f", "KERN"]] {

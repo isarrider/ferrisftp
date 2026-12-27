@@ -163,6 +163,25 @@ impl NameCache {
     }
 }
 
+/// Whether the other end of `fd`, a pipe or socket we write to, is gone.
+///
+/// The SSH server closes its end when the client disconnects. A request
+/// that runs for a long time without writing would not notice; this asks
+/// without writing or waiting. Meant for the output side: a client may
+/// close its input side early (`printf ... | ferrisftp`) and still expect
+/// all replies. Files and terminals never count as gone.
+pub fn peer_gone(fd: libc::c_int) -> bool {
+    let mut p = libc::pollfd {
+        fd,
+        events: 0, // errors and hang-ups are reported regardless
+        revents: 0,
+    };
+    // SAFETY: `p` is one live pollfd; a timeout of 0 returns at once.
+    let rc = unsafe { libc::poll(&mut p, 1, 0) };
+    // A pipe without readers gives POLLERR, a closed socket POLLHUP.
+    rc > 0 && p.revents & (libc::POLLERR | libc::POLLHUP) != 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +218,35 @@ mod tests {
         }
         // Paths without a leading tilde stay as they are.
         assert_eq!(expand_tilde(b"//etc").unwrap(), PathBuf::from("//etc"));
+    }
+
+    #[test]
+    fn notices_when_the_peer_is_gone() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::process::{Command, Stdio};
+
+        // A socket, as some SSH servers use.
+        let (a, b) = UnixStream::pair().unwrap();
+        assert!(!peer_gone(a.as_raw_fd()));
+        drop(b);
+        assert!(peer_gone(a.as_raw_fd()));
+
+        // A pipe, as Dropbear uses: the reader is a child process.
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pipe = child.stdin.take().unwrap();
+        assert!(!peer_gone(pipe.as_raw_fd()));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(peer_gone(pipe.as_raw_fd()));
+
+        // Output into a file (or /dev/null) is never "gone".
+        let file = std::fs::File::create("/dev/null").unwrap();
+        assert!(!peer_gone(file.as_raw_fd()));
     }
 
     #[test]
