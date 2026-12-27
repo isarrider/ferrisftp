@@ -248,9 +248,11 @@ Measured on a Rock 5C with
 - **Receive window, for uploads.** It is how much data a client may send
   before it has to wait for Dropbear. Debian and DietPi set 64 KB. With
   1 MB, uploads went from 108 to 165 MiB/s on the board itself. The
-  longer the way to the client, the more it matters: at most one window
-  fits into each round trip, so with 20 ms (Wi-Fi, VPN, internet) 64 KB
-  allows about 3 MiB/s and 1 MB about 50 MiB/s. To change it, as root:
+  longer the way to the client, the more it matters, since at most one
+  window fits into each round trip: with a simulated 5 ms, uploads went
+  from 11 to 124 MiB/s, and with 20 ms (VPN, internet) from 3 to 33 MiB/s
+  ([measurements](docs/footprint.md#receive-window-and-latency)). To
+  change it, as root:
 
   ```sh
   echo 'DROPBEAR_RECEIVE_WINDOW=1048576' >> /etc/default/dropbear
