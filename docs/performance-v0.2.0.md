@@ -49,13 +49,14 @@ the encryption at all.
   straight through, so the bypass only saves a copy for clients that
   read in smaller pieces. It is kept because it is three lines and
   costs nothing.
-- **P-02: more binary than expected, nothing to enable for hardware.** The
+- **P-02: more binary than expected, and a wrong answer on hardware.** The
   brief expected 2–4 KB more binary; it is 6.6 KB. It also suggested
-  evaluating a hardware-accelerated `sha2` backend separately. `sha2`
-  0.10 already detects SHA-NI (x86_64) and the ARMv8 SHA-2 instructions
-  at run time and falls back to portable code without them, so there
-  was nothing to switch on; the oldest-CPU QEMU tests in CI (ARM1176,
-  Cortex-A7, Cortex-A53, RV64GC) keep passing.
+  evaluating a hardware-accelerated `sha2` backend separately. We
+  answered that `sha2` 0.10 already detects SHA-NI (x86_64) and the ARMv8
+  SHA-2 instructions at run time. **Correction (December 2026): that was
+  only true for x86_64.** On ARM it needed a feature we had not enabled,
+  so the brief was right to ask. v0.2.6 fixes it with `sha2` 0.11, see
+  [footprint.md](footprint.md#sha-256-on-arm-v026).
 - **P-03: no `posix_fadvise`.** The optional readahead hint for cold SD
   cards was left out: the case cannot be measured here, and Linux
   already widens readahead for sequential reads. It can be revisited

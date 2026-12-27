@@ -414,10 +414,10 @@ with `sha-256`.
 Paramiko's `SFTPFile.check()` works too.
 
 Hashing uses the CPU's SHA instructions where it has them (SHA-NI on
-x86_64, the ARMv8 crypto extensions on ARM) and portable code otherwise;
-on x86_64 that is about 1,200 to 1,500 MiB/s with them and 250 MiB/s
-without, so hashing a file on an SD card is limited by the card, not
-the CPU.
+x86_64, the ARMv8 crypto extensions on 64-bit ARM, there since v0.2.6)
+and portable code otherwise. On the CI machines that is 1,321 instead of
+260 MiB/s (x86_64) and 1,432 instead of 392 MiB/s (ARM), so hashing a
+file on an SD card is limited by the card, not the CPU.
 
 Requests are handled one at a time per session, so while a large file
 is being hashed, that session's other requests wait. Other sessions are

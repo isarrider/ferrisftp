@@ -184,8 +184,8 @@ change, so each table shows one change alone.
 (`opt-level = "z"`), which made the SHA-256 code almost three times
 slower. The `sha2` crate alone is now built with `opt-level = 3`, for
 6.6 KB more binary. `sha2` picks the CPU's SHA instructions at run time
-(SHA-NI on x86_64, the ARMv8 crypto extensions on ARM) and falls back to
-portable code without them.
+(SHA-NI on x86_64) and falls back to portable code without them. On ARM
+it did not do so yet, see [below](#sha-256-on-arm-v026).
 
 | check-file, 256 MiB, whole file | before | after |
 |---|---|---|
@@ -263,6 +263,30 @@ started, so it can never feed its own source. `/proc` and `/sys` files
 are regular files and can still be copied. Since v0.2.5 the kernel is
 asked for 64 MiB at a time, so that a copy ends soon after the client
 has disconnected; that costs no measurable speed.
+
+## SHA-256 on ARM (v0.2.6)
+
+Up to v0.2.5, this documentation said that hashing uses the SHA
+instructions of 64-bit ARM CPUs (the ARMv8 crypto extensions). It did
+not: `sha2` 0.10 needs its `asm` feature for that, which was not
+enabled. A measurement on a Rock 5C showed it, with 195 MiB/s on a CPU
+that has these instructions. Since v0.2.6, `sha2` 0.11 detects them at
+run time on ARM too. CPUs without them, such as the Raspberry Pi 3 and
+4, keep using portable code, as do all 32-bit ARM binaries.
+
+`check-file` of a 512 MiB file on GitHub's runners, median of 3, this
+build compared with one told to use portable code:
+
+| | Portable code | SHA instructions |
+|---|---|---|
+| ARM (`ubuntu-24.04-arm`) | 392 MiB/s | **<ins>1,432 MiB/s</ins>** |
+| x86_64 (`ubuntu-24.04`) | 260 MiB/s | **<ins>1,321 MiB/s</ins>** |
+
+A CI job repeats this comparison for every change and fails if the
+instructions are not used, since such a build is only slower, not wrong.
+The portable code itself is about 15 % faster with `sha2` 0.11 (311 to
+357 MiB/s on a 2-CPU x86_64 VM), which helps the boards without SHA
+instructions.
 
 ## Over time
 

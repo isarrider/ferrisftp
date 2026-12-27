@@ -78,8 +78,8 @@ jobs:
     # so no other test notices: up to v0.2.5, ferrisftp never used them on
     # ARM although its documentation said so. This compares the normal
     # build with one that is told to use portable code. The runners' CPUs
-    # have SHA instructions, which make a difference of 4 times or more, so
-    # asking for 2 leaves plenty of room for noise.
+    # have SHA instructions, which make hashing 3.7 times (ARM) and 5 times
+    # (x86_64) as fast, so asking for twice leaves room for noise.
     name: hashing uses the CPU's SHA instructions (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     strategy:
