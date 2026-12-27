@@ -12,7 +12,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use crate::attrs::FileAttrs;
 use crate::handles::{Handle, HandleTable};
 use crate::log::Quoted;
-use crate::longname::longname;
+use crate::longname::{longname, to_time_t};
 use crate::policy::{Policy, request_name};
 use crate::protocol::*;
 use crate::sys::NameCache;
@@ -742,7 +742,33 @@ fn file_times(atime: u32, mtime: u32) -> FileTimes {
         .set_modified(UNIX_EPOCH + Duration::from_secs(mtime.into()))
 }
 
+/// The (atime, mtime) of a request as `time_t`, or an error if this
+/// target's `time_t` cannot hold them.
+///
+/// SFTP v3 times are unsigned 32-bit and reach the year 2106. On 32-bit
+/// targets, including the armv6l and armv7l release binaries, the `libc`
+/// crate's `time_t` is a signed 32-bit integer and ends in January 2038.
+/// A plain cast wrapped later dates around: a file meant to get a date in
+/// 2065 silently got one in 1928 (v0.2.4 code review, finding 5).
+pub(crate) fn request_times(
+    attrs: &FileAttrs,
+) -> Result<Option<(libc::time_t, libc::time_t)>, Status> {
+    let Some((atime, mtime)) = attrs.times else {
+        return Ok(None);
+    };
+    match (to_time_t(atime.into()), to_time_t(mtime.into())) {
+        (Some(atime), Some(mtime)) => Ok(Some((atime, mtime))),
+        _ => Err(Status::new(
+            SSH_FX_FAILURE,
+            "Date after 2038 not supported on this system",
+        )),
+    }
+}
+
 fn setstat(path: &Path, attrs: &FileAttrs) -> Result<(), Status> {
+    // Checked before anything is changed, so a refused request does not
+    // leave a file with, say, the new size but the old date.
+    let times = request_times(attrs)?;
     if let Some(size) = attrs.size {
         let cpath = cstring(path)?;
         // truncate64 and off64_t for the same reason as in read_data:
@@ -757,15 +783,15 @@ fn setstat(path: &Path, attrs: &FileAttrs) -> Result<(), Status> {
     if let Some(perm) = attrs.permissions {
         fs::set_permissions(path, fs::Permissions::from_mode(perm & 0o7777))?;
     }
-    if let Some((atime, mtime)) = attrs.times {
+    if let Some((atime, mtime)) = times {
         let cpath = cstring(path)?;
         let tv = [
             libc::timeval {
-                tv_sec: atime as libc::time_t,
+                tv_sec: atime,
                 tv_usec: 0,
             },
             libc::timeval {
-                tv_sec: mtime as libc::time_t,
+                tv_sec: mtime,
                 tv_usec: 0,
             },
         ];

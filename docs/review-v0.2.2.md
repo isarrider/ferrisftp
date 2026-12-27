@@ -71,7 +71,9 @@ though no data on the server is at risk.
     Timestamps after January 2038 therefore come out wrong there, when
     set with SETSTAT or shown in `ls -l`. This is a limit of Rust's `libc` crate
     for all programs on these targets, not specific to ferrisftp; the
-    crate's 64-bit-time option for musl is still unstable.
+    crate's 64-bit-time option for musl is still unstable. (Since
+    v0.2.5 such dates are refused with an error instead of being set
+    wrong without one, and `ls -l` shows `?` for them.)
 
 ---
 

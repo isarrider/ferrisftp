@@ -19,7 +19,7 @@ use crate::log::Quoted;
 use crate::protocol::*;
 use crate::server::{
     OpResult, Server, Status, cstring, last_os_error, log_setstat, ok, path_from, realpath,
-    single_name, status_text,
+    request_times, single_name, status_text,
 };
 use crate::sys;
 use crate::wire::{DecodeError, DecodeResult, Reader, Writer};
@@ -636,6 +636,7 @@ fn lsetstat(path: &Path, attrs: &FileAttrs) -> Result<(), Status> {
         // There is no way to truncate a symlink.
         return Err(unsupported());
     }
+    let times = request_times(attrs)?;
     let cpath: CString = cstring(path)?;
     if let Some(perm) = attrs.permissions {
         // SAFETY: cpath is a valid NUL-terminated string. Linux refuses to
@@ -652,14 +653,14 @@ fn lsetstat(path: &Path, attrs: &FileAttrs) -> Result<(), Status> {
             return last_os_error();
         }
     }
-    if let Some((atime, mtime)) = attrs.times {
+    if let Some((atime, mtime)) = times {
         let ts = [
             libc::timespec {
-                tv_sec: atime as libc::time_t,
+                tv_sec: atime,
                 tv_nsec: 0,
             },
             libc::timespec {
-                tv_sec: mtime as libc::time_t,
+                tv_sec: mtime,
                 tv_nsec: 0,
             },
         ];

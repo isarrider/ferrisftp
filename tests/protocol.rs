@@ -347,3 +347,48 @@ fn bad_requests() {
         0o040000
     );
 }
+
+#[test]
+fn dates_after_2038_are_set_or_refused() {
+    // Where time_t has 32 bits (the armv6l and armv7l release binaries and
+    // the i686 CI job), such dates cannot be set. SETSTAT and lsetstat
+    // reported success and set a date in 1928 instead.
+    const DATE_2065: u32 = 3_000_000_000;
+    let t = TempDir::new();
+    let p = t.path("f");
+    fs::write(&p, b"data").unwrap();
+    let before = fs::metadata(&p).unwrap().modified().unwrap();
+    let attrs = FileAttrs {
+        size: Some(2),
+        times: Some((DATE_2065, DATE_2065)),
+        ..Default::default()
+    };
+    let mut c = Client::new();
+    let r = c.req(SSH_FXP_SETSTAT, |w| {
+        w.string(p.as_os_str().as_encoded_bytes());
+        attrs.encode(w);
+    });
+    let meta = fs::metadata(&p).unwrap();
+    if size_of::<libc::time_t>() == 4 {
+        assert_eq!(r.status(), SSH_FX_FAILURE);
+        assert_eq!(meta.modified().unwrap(), before);
+        assert_eq!(meta.len(), 4, "a refused request must change nothing");
+    } else {
+        assert_eq!(r.status(), SSH_FX_OK);
+        let want = std::time::UNIX_EPOCH + std::time::Duration::from_secs(DATE_2065.into());
+        assert_eq!(meta.modified().unwrap(), want);
+        assert_eq!(meta.len(), 2);
+    }
+
+    // The same through lsetstat, which cannot set a size.
+    let attrs = FileAttrs {
+        times: Some((DATE_2065, DATE_2065)),
+        ..Default::default()
+    };
+    let r = c.ext("lsetstat@openssh.com", |w| {
+        w.string(p.as_os_str().as_encoded_bytes());
+        attrs.encode(w);
+    });
+    let refused = size_of::<libc::time_t>() == 4;
+    assert_eq!(r.status() != SSH_FX_OK, refused);
+}

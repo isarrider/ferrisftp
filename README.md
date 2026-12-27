@@ -250,6 +250,10 @@ install -m 755 "ferrisftp-$arch" /usr/local/bin/ferrisftp
 Each binary is tested in CI under QEMU emulating the oldest CPU it
 supports, with the full test suite and an OpenSSH client session.
 
+The two 32-bit binaries (`armv6l`, `armv7l`) cannot set file dates after
+January 2038, a limit of 32-bit time values on these systems. Such a
+request gets an error, and nothing is changed.
+
 ## Building
 
 ```sh

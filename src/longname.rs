@@ -44,6 +44,14 @@ pub fn mode_string(mode: u32) -> String {
     s
 }
 
+/// `t` as a `time_t`, or None if this target's `time_t` cannot hold it.
+/// On 32-bit targets it is a signed 32-bit integer; elsewhere every value
+/// fits.
+#[allow(clippy::useless_conversion)] // time_t is i64 on 64-bit targets
+pub(crate) fn to_time_t(t: i64) -> Option<libc::time_t> {
+    t.try_into().ok()
+}
+
 /// `ls`-style date: time of day for recent files, year for older ones.
 fn date_string(mtime: i64) -> String {
     const SIX_MONTHS: i64 = 182 * 24 * 60 * 60;
@@ -59,7 +67,12 @@ fn date_string(mtime: i64) -> String {
     } else {
         c"%b %e  %Y"
     };
-    let t: libc::time_t = mtime as libc::time_t;
+    // On 32-bit targets time_t ends in January 2038; a cast would wrap a
+    // later date around and show it as one from 1901 on. "?" is honest;
+    // the entry's attributes, which clients use, hold the right date.
+    let Some(t) = to_time_t(mtime) else {
+        return "?".into();
+    };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let mut buf = [0u8; 64];
     // SAFETY: localtime_r writes into `tm`; strftime writes at most
