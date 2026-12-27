@@ -155,7 +155,7 @@ Server-side SHA-256 (`check-file`, which only ferrisftp offers) ran at
 MiB/s for 30 MiB in 4 KiB blocks; the glibc build at 1,506 and 1,385
 MiB/s.
 
-None of this is visible in practice, because the SSH server's
+Little of this is visible in practice, because the SSH server's
 encryption is the limit. Each server installed as Dropbear's `sftp`
 subsystem, on a 2-core x86_64 VM (Intel Xeon, 2.1 GHz), cipher
 chacha20-poly1305, 256 MiB file, median of 3:
@@ -166,8 +166,55 @@ chacha20-poly1305, 256 MiB file, median of 3:
 | Green End | 158 MiB/s | **<ins>117 MiB/s</ins>** |
 | OpenSSH | **<ins>173 MiB/s</ins>** | 111 MiB/s |
 
-The differences are within measurement noise. On a single-board
-computer the encryption limit is lower still, roughly tens of MB/s.
+The differences are within measurement noise. For a single-board
+computer, see [below](#on-a-real-board-rock-5c).
+
+## On a real board (Rock 5C)
+
+Measured in December 2026 with
+[`scripts/measure-board.sh`](../scripts/measure-board.sh) on a Radxa
+ROCK 5C: 4 cores at up to 1.8 GHz and 2 at 2.4 GHz, Debian 13 (Trixie),
+kernel 7.3.8, Dropbear 2025.89, the static ferrisftp v0.2.5. 328 MiB
+file in RAM, median of 3. The client, OpenSSH 10.0, ran on the same
+board, so this shows what the board can do without a network in between.
+
+CPU time per GiB, with the receive window of 65,536 bytes that Debian
+and DietPi set:
+
+| Cipher | Direction | Speed | Dropbear | ferrisftp | ferrisftp's share |
+|---|---|---|---|---|---|
+| ChaCha20-Poly1305 | download | **<ins>141 MiB/s</ins>** | 6.46 s | 2.56 s | 28 % |
+| ChaCha20-Poly1305 | upload | **<ins>113 MiB/s</ins>** | 6.87 s | 4.87 s | 41 % |
+| AES-128-CTR | download | 59 MiB/s | 16.89 s | 1.25 s | 7 % |
+| AES-128-CTR | upload | 55 MiB/s | 17.01 s | 3.81 s | 18 % |
+| AES-256-CTR | download | 53 MiB/s | 18.95 s | 0.94 s | 5 % |
+| AES-256-CTR | upload | 50 MiB/s | 18.92 s | 4.84 s | 20 % |
+
+ferrisftp's CPU time varies between rows although its work is the same:
+the scheduler moves it between fast and slow cores and changes their
+clock. Nearly all of it is the kernel moving data between the pipe and
+the file: on an x86_64 VM, a 1 GiB upload took 0.44 s of CPU time in the
+kernel and about 0.02 s in ferrisftp's own code, so there is nothing
+left to gain there.
+
+Uploads with ChaCha20-Poly1305, by Dropbear's receive window:
+
+| Receive window | Speed | Dropbear | ferrisftp |
+|---|---|---|---|
+| 24,576 (Dropbear's own default) | 12 MiB/s | 40.68 s | 7.34 s |
+| 65,536 (Debian, DietPi) | 108 MiB/s | 7.18 s | 4.56 s |
+| 262,144 | **<ins>165 MiB/s</ins>** | 5.96 s | 3.72 s |
+| 1,048,576 | **<ins>165 MiB/s</ins>** | 5.96 s | 3.65 s |
+| 24,576, Dropbear on the fast cores | 12 MiB/s | 33.28 s | 4.50 s |
+| 1,048,576, Dropbear on the fast cores | 134 MiB/s | 6.06 s | 1.16 s |
+
+A small window holds uploads back, whichever cores Dropbear runs on. See
+[Faster transfers with Dropbear](../README.md#faster-transfers-with-dropbear)
+for how to change it.
+
+Peak RSS of ferrisftp was 796 KiB, its own memory 372 KiB. Server-side
+SHA-256 ran at 195 MiB/s, which showed that the CPU's SHA instructions
+were not used; [v0.2.6 fixes that](#sha-256-on-arm-v026).
 
 ## Performance work in v0.2.2
 

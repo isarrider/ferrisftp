@@ -200,9 +200,10 @@ What the numbers mean:
   library instead.
 - **Speed**: behind Dropbear, encryption is the limit. Measured through
   Dropbear on a 2-core x86_64 VM, all three servers reached the same
-  ~160 MiB/s down and ~110 MiB/s up; on a single-board computer it is
-  tens of MB/s. The SFTP server makes no visible difference to transfer
-  speed. Since v0.2.2 a download copies the data once instead of three
+  ~160 MiB/s down and ~110 MiB/s up. A Rock 5C reached 50 to 165 MiB/s,
+  depending on the cipher and Dropbear's receive window, see
+  [Faster transfers with Dropbear](#faster-transfers-with-dropbear).
+  Since v0.2.2 a download copies the data once instead of three
   times, which mostly helps the static binary (musl's `memcpy` is
   simpler than glibc's): without SSH it now downloads as fast as the
   glibc build.
@@ -236,6 +237,33 @@ curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/in
 
 With OpenSSH, the script installs the binary and prints the
 `Subsystem` line to put into `sshd_config`.
+
+### Faster transfers with Dropbear
+
+ferrisftp is rarely what limits a transfer; these two settings can be.
+Measured on a Rock 5C with
+[`scripts/measure-board.sh`](scripts/measure-board.sh)
+([all results](docs/footprint.md#on-a-real-board-rock-5c)):
+
+- **Receive window, for uploads.** It is how much data a client may send
+  before it has to wait for Dropbear. Debian and DietPi set 64 KB. With
+  1 MB, uploads went from 108 to 165 MiB/s on the board itself. The
+  longer the way to the client, the more it matters: at most one window
+  fits into each round trip, so with 20 ms (Wi-Fi, VPN, internet) 64 KB
+  allows about 3 MiB/s and 1 MB about 50 MiB/s. To change it, as root:
+
+  ```sh
+  echo 'DROPBEAR_RECEIVE_WINDOW=1048576' >> /etc/default/dropbear
+  systemctl restart dropbear
+  ```
+
+  Dropbear may then use up to about 1 MB more memory per connection. Its
+  own default without that setting is 24 KB, which made uploads on the
+  board crawl at 12 MiB/s.
+- **Cipher.** ChaCha20-Poly1305 was more than twice as fast as AES there
+  (downloads 141 against 53 to 59 MiB/s), since Dropbear does not use the
+  CPU's AES instructions. OpenSSH clients choose it by themselves; in
+  WinSCP, move it to the top of the list of encryption ciphers.
 
 ### Manually
 
