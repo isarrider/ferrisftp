@@ -217,6 +217,20 @@ Peak RSS of ferrisftp was 796 KiB, its own memory 372 KiB. Server-side
 SHA-256 ran at 195 MiB/s, which showed that the CPU's SHA instructions
 were not used; [v0.2.6 fixes that](#sha-256-on-arm-v026).
 
+The same measurement with v0.2.6, on the same board and settings:
+
+| | v0.2.5 | v0.2.6 |
+|---|---|---|
+| Server-side SHA-256 | 195 MiB/s | **<ins>815 MiB/s</ins>** |
+| ChaCha20-Poly1305 download | 141 MiB/s | 139 MiB/s |
+| ChaCha20-Poly1305 upload, window 65,536 | 108 and 113 MiB/s | 109 and 115 MiB/s |
+| ChaCha20-Poly1305 upload, window 1,048,576 | 165 MiB/s | 166 MiB/s |
+| Peak RSS | 796 KiB | 796 KiB |
+
+Hashing is 4.2 times as fast. Transfers do not use SHA-256 in ferrisftp,
+so they are the same within the spread between runs, and the larger
+receive window helps as much as before.
+
 ## Performance work in v0.2.2
 
 Three changes from a [performance review](performance-v0.2.0.md) (a fourth, server-side copy,
@@ -329,6 +343,9 @@ build compared with one told to use portable code:
 |---|---|---|
 | ARM (`ubuntu-24.04-arm`) | 392 MiB/s | **<ins>1,432 MiB/s</ins>** |
 | x86_64 (`ubuntu-24.04`) | 260 MiB/s | **<ins>1,321 MiB/s</ins>** |
+
+The Rock 5C went from 195 MiB/s with v0.2.5 to 815 MiB/s with v0.2.6
+(4.2 times as fast), see [above](#on-a-real-board-rock-5c).
 
 A CI job repeats this comparison for every change and fails if the
 instructions are not used, since such a build is only slower, not wrong.
