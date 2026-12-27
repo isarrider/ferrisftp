@@ -147,8 +147,12 @@ impl Policy {
         let Some(kind) = lookup(packet, extension) else {
             return true;
         };
-        if let Some(allow) = &self.allow
-            && !allow.contains(kind.name)
+        // Not an `if let ... && ...` chain: those need Rust 1.88, and
+        // Cargo.toml promises 1.85, the version Debian 13 (Trixie) ships.
+        if self
+            .allow
+            .as_ref()
+            .is_some_and(|allow| !allow.contains(kind.name))
         {
             return false;
         }

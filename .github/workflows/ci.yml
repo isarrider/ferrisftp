@@ -57,6 +57,21 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
       - run: cargo test --locked --target i686-unknown-linux-gnu
 
+  test-msrv:
+    # The oldest Rust version Cargo.toml promises (rust-version), which is
+    # what Debian 13 (Trixie), and so DietPi, ships. The other jobs use the
+    # latest stable, where newer language features and std functions slip
+    # in unnoticed: v0.2.4 did not build with 1.85.
+    name: test (Rust 1.85, oldest supported)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - name: Check that this is the version Cargo.toml promises
+        run: grep -qx 'rust-version = "1.85"' Cargo.toml
+      - run: cargo build --release --locked
+      - run: cargo test --locked
+
   fuzz:
     runs-on: ubuntu-latest
     steps:
