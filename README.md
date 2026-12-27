@@ -384,7 +384,8 @@ the CPU.
 
 Requests are handled one at a time per session, so while a large file
 is being hashed, that session's other requests wait. Other sessions are
-not affected.
+not affected. If the client disconnects, hashing stops within a few
+megabytes (a server-side copy within 64 MiB).
 
 Two request formats are understood: `check-file-name` and
 `check-file-handle` from the current draft

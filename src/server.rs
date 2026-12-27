@@ -125,6 +125,9 @@ pub struct Server {
     /// tests so that batching can be exercised with ordinary file names.
     pub(crate) readdir_budget: usize,
     policy: Policy,
+    /// Tells long-running requests that the client is gone, see
+    /// [`Server::stop_when`].
+    pub(crate) client_gone: fn() -> bool,
 }
 
 impl Default for Server {
@@ -146,7 +149,19 @@ impl Server {
             names: NameCache::default(),
             readdir_budget: READDIR_BUDGET,
             policy,
+            client_gone: || false,
         }
+    }
+
+    /// Set how to find out that the client has disconnected.
+    ///
+    /// The server only notices a disconnect when it reads the next request
+    /// or writes a reply. Hashing or copying a large file does neither for
+    /// minutes or hours, and used to go on to the end for nobody (v0.2.4
+    /// code review, finding 3). Such requests call `client_gone` every few
+    /// megabytes and stop once it returns true. By default they never stop.
+    pub fn stop_when(&mut self, client_gone: fn() -> bool) {
+        self.client_gone = client_gone;
     }
 
     /// Serve one session until the client closes the stream.

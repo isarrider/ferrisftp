@@ -42,6 +42,8 @@ pub enum Error {
     /// Not a regular file; hashing a device or FIFO could block forever.
     NotRegularFile,
     Io(io::Error),
+    /// The caller's `cancelled` said to stop.
+    Cancelled,
 }
 
 impl From<io::Error> for Error {
@@ -49,6 +51,11 @@ impl From<io::Error> for Error {
         Error::Io(e)
     }
 }
+
+/// Bytes hashed between two checks whether to go on. Even an SD card
+/// reads this much in well under a second, and next to hashing 4 MiB the
+/// check, one system call, costs nothing measurable.
+const CANCEL_CHECK_INTERVAL: u64 = 4 << 20;
 
 /// SHA-256 of `length` bytes of `file` from `start` (0 = up to end of
 /// file), either as one hash or one per `block_size` bytes. The range is
@@ -58,6 +65,17 @@ pub fn hash_file(
     start: u64,
     length: u64,
     block_size: u32,
+    max_output: usize,
+) -> Result<Vec<u8>, Error> {
+    hash_unless(|| false, file, (start, length, block_size), max_output)
+}
+
+/// [`hash_file`], ended early with [`Error::Cancelled`] once `cancelled`
+/// returns true. It is asked every [`CANCEL_CHECK_INTERVAL`] bytes.
+pub fn hash_unless(
+    cancelled: impl Fn() -> bool,
+    file: &File,
+    (start, length, block_size): (u64, u64, u32),
     max_output: usize,
 ) -> Result<Vec<u8>, Error> {
     if block_size != 0 && block_size < MIN_BLOCK_SIZE {
@@ -87,7 +105,14 @@ pub fn hash_file(
     let mut hasher = Sha256::new();
     let mut in_block = 0u64;
     let mut pos = start;
+    let mut next_check = start.saturating_add(CANCEL_CHECK_INTERVAL);
     while pos < end {
+        if pos >= next_check {
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
+            next_check = pos.saturating_add(CANCEL_CHECK_INTERVAL);
+        }
         // Always read a full chunk, whatever the block size: with small
         // blocks, one read per block meant one pread(2) per 256 bytes.
         let want = (end - pos).min(buf.len() as u64) as usize;
@@ -267,6 +292,27 @@ mod tests {
         ] {
             assert_eq!(read_buf_len(range), want, "range {range}");
         }
+    }
+
+    #[test]
+    fn can_be_cancelled() {
+        // A sparse 1 TiB file: hashing it all would take many minutes.
+        let (_, p) = temp_file(b"sparse");
+        let f = File::options().read(true).write(true).open(&p).unwrap();
+        f.set_len(1 << 40).unwrap();
+        let checks = std::cell::Cell::new(0);
+        let r = hash_unless(
+            || {
+                checks.set(checks.get() + 1);
+                checks.get() == 3
+            },
+            &f,
+            (0, 0, 0),
+            1024,
+        );
+        assert!(matches!(r, Err(Error::Cancelled)));
+        assert_eq!(checks.get(), 3);
+        std::fs::remove_file(p).unwrap();
     }
 
     #[test]

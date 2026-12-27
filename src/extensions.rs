@@ -96,6 +96,13 @@ const COPY_CHUNK: usize = 64 * 1024;
 const SSH_FXE_STATVFS_ST_RDONLY: u64 = 0x1;
 const SSH_FXE_STATVFS_ST_NOSUID: u64 = 0x2;
 
+/// For a request given up because the client disconnected. Nobody reads
+/// the reply; writing it fails, which ends the session.
+fn client_gone_status() -> Status {
+    crate::log_info!("client disconnected, request stopped");
+    Status::new(SSH_FX_FAILURE, "Client disconnected")
+}
+
 fn unsupported() -> Status {
     Status::new(SSH_FX_OP_UNSUPPORTED, status_text(SSH_FX_OP_UNSUPPORTED))
 }
@@ -238,6 +245,7 @@ impl Server {
                         CheckFileVariant::Current,
                         algorithms,
                         (start, length, block_size),
+                        self.client_gone,
                     ),
                     Err(e) => Err(e.into()),
                 }
@@ -251,6 +259,7 @@ impl Server {
                 } else {
                     CheckFileVariant::Current
                 };
+                let client_gone = self.client_gone;
                 match self.handles.get_mut(handle) {
                     // The draft requires read access. Checked explicitly: on
                     // an empty file hash_file() reads nothing, so a
@@ -269,6 +278,7 @@ impl Server {
                         variant,
                         algorithms,
                         (start, length, block_size),
+                        client_gone,
                     ),
                     _ => Err(Status::bad_handle()),
                 }
@@ -391,7 +401,21 @@ impl Server {
         );
 
         let (mut src_pos, mut dst_pos) = (read_offset, write_offset);
-        let result = copy_range(&src, dst, &mut src_pos, &mut dst_pos, read_end);
+        // Copied in steps, so that a client that has gone is noticed in
+        // between instead of after the whole file.
+        let mut result = Ok(());
+        while src_pos < read_end {
+            let step_end = read_end.min(src_pos.saturating_add(COPY_STEP));
+            result = copy_range(&src, dst, &mut src_pos, &mut dst_pos, step_end);
+            // Less than a full step: an error, or the end of the source.
+            if result.is_err() || src_pos < step_end {
+                break;
+            }
+            if src_pos < read_end && (self.client_gone)() {
+                result = Err(client_gone_status());
+                break;
+            }
+        }
 
         // Count the copy in both handles' totals, which the close log line
         // reports (review V2-02); also what was copied before an error.
@@ -444,10 +468,10 @@ fn copy_range(
     Ok(())
 }
 
-/// Largest amount asked of one copy_file_range call. The kernel copies at
-/// most about 2 GiB per call anyway; a smaller step keeps a huge request
-/// from holding the session in one uninterruptible call for long.
-const KERNEL_COPY_STEP: u64 = 1 << 30;
+/// Bytes copied between two checks whether the client is still there: a
+/// few seconds on an SD card. A round power of two, so that file systems
+/// that share blocks instead of copying them (Btrfs, XFS) still can.
+const COPY_STEP: u64 = 64 << 20;
 
 /// Whether `file` was opened with `O_APPEND` (SSH_FXF_APPEND).
 /// copy_file_range refuses such files, and writing them by hand gives the
@@ -476,7 +500,7 @@ fn kernel_copy(
 ) -> std::io::Result<()> {
     let start = *src_pos;
     while *src_pos < end {
-        let want = (end - *src_pos).min(KERNEL_COPY_STEP) as usize;
+        let want = (end - *src_pos).min(COPY_STEP) as usize;
         // Offsets beyond i64 are past any file Linux can hold.
         let (Ok(mut off_in), Ok(mut off_out)) = (
             libc::loff_t::try_from(*src_pos),
@@ -540,6 +564,7 @@ fn check_file(
     variant: CheckFileVariant,
     algorithms: &[u8],
     (start, length, block_size): (u64, u64, u32),
+    client_gone: fn() -> bool,
 ) -> OpResult {
     if !checkfile::accepts_sha256(algorithms) {
         return Err(Status::new(
@@ -552,8 +577,9 @@ fn check_file(
         Quoted(path)
     );
     let max_output = MAX_PACKET_LEN as usize - CHECK_FILE_OVERHEAD;
+    let range = (start, length, block_size);
     let hashes =
-        checkfile::hash_file(file, start, length, block_size, max_output).map_err(|e| match e {
+        checkfile::hash_unless(client_gone, file, range, max_output).map_err(|e| match e {
             checkfile::Error::BlockSizeTooSmall => {
                 Status::new(SSH_FX_FAILURE, "Block size must be 0 or at least 256")
             }
@@ -566,6 +592,7 @@ fn check_file(
                 Status::new(SSH_FX_PERMISSION_DENIED, "Handle not open for reading")
             }
             checkfile::Error::Io(e) => e.into(),
+            checkfile::Error::Cancelled => client_gone_status(),
         })?;
     let mut w = Writer::with_capacity(SSH_FXP_EXTENDED_REPLY, hashes.len() + 32);
     w.u32(id);
