@@ -30,7 +30,8 @@ Implemented:
 - Server-side copy (`copy-data`, used by OpenSSH sftp's `cp`): the
   file is copied by the kernel without crossing the network, instantly
   on file systems that can share blocks (Btrfs, XFS); from regular
-  files only, and never into the part of a file it is still reading
+  files only, never into the part of a file it is still reading, and
+  within one file never past the end it had when the copy started
 - Server-side hashing (`check-file`) with SHA-256, used by WinSCP's
   checksum feature (since v0.2.0, see
   [Server-side hashing](#server-side-hashing))

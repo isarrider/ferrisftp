@@ -143,3 +143,32 @@ fn refuses_copies_that_feed_themselves() {
     assert_eq!(data.len(), 5100);
     assert!(data[5000..].iter().all(|&b| b == 7));
 }
+
+#[test]
+fn same_file_copy_stops_at_the_original_end() {
+    // The source range (32 MiB) does not overlap the destination, but
+    // reaches past the end of the 4 KiB file. The first write moves the
+    // end of the file to 32 MiB + 4 KiB, and without the fix the copy went
+    // on through the zeros in between, for all 32 MiB (with a larger range,
+    // until the disk was full).
+    limit_file_size();
+    const RANGE: u64 = 32 << 20;
+    let t = TempDir::new();
+    let f = t.path("f");
+    fs::write(&f, vec![7u8; 4096]).unwrap();
+    let mut c = Client::new();
+    let src = open(&mut c, &f, SSH_FXF_READ);
+    let dst = open(&mut c, &f, SSH_FXF_WRITE);
+    assert_eq!(copy(c, src, 0, RANGE, dst, RANGE).0, SSH_FX_OK);
+    let data = fs::read(&f).unwrap();
+    assert_eq!(data.len() as u64, RANGE + 4096, "only the 4 KiB are copied");
+    assert!(data[RANGE as usize..].iter().all(|&b| b == 7));
+
+    // A source range starting past the end copies nothing.
+    fs::write(&f, vec![7u8; 4096]).unwrap();
+    let mut c = Client::new();
+    let src = open(&mut c, &f, SSH_FXF_READ);
+    let dst = open(&mut c, &f, SSH_FXF_WRITE);
+    assert_eq!(copy(c, src, 10_000, 1000, dst, 20_000).0, SSH_FX_OK);
+    assert_eq!(fs::metadata(&f).unwrap().len(), 4096);
+}

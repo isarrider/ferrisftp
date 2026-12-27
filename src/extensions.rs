@@ -358,7 +358,7 @@ impl Server {
         let dst_meta = dst.metadata()?;
 
         // A zero length means "until end of file".
-        let read_end = if read_len == 0 {
+        let mut read_end = if read_len == 0 {
             u64::MAX
         } else {
             read_offset.saturating_add(read_len)
@@ -382,6 +382,17 @@ impl Server {
             {
                 return Err(Status::new(SSH_FX_FAILURE, "Overlapping copy"));
             }
+            // Stop at the size the file has now. Two ranges that do not
+            // overlap are not enough: if the source range reaches past the
+            // end of the file, the first bytes written at `write_offset`
+            // move that end, and the gap in between reads as zeros. The
+            // copy would then go on through zeros it created itself, up
+            // to the full requested length or a full disk: a 4 KiB file
+            // copied with a 1 TiB range to offset 1 TiB filled any disk
+            // (v0.2.4 code review, finding 1).
+            // Only here, not for copies between two files: those cannot
+            // move their own source's end, and /proc files report size 0.
+            read_end = read_end.min(src_meta.len());
         }
 
         crate::log_info!(
