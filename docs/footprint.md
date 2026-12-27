@@ -231,6 +231,21 @@ Hashing is 4.2 times as fast. Transfers do not use SHA-256 in ferrisftp,
 so they are the same within the spread between runs, and the larger
 receive window helps as much as before.
 
+### Receive window and latency
+
+On the board itself there is no latency. To see its effect, uploads of a
+30 MB file on an x86_64 VM went through a small proxy that delays every
+byte by half the round-trip time in each direction. Dropbear 2025.89,
+OpenSSH client, median of 3, connection setup subtracted. The SFTP server
+was OpenSSH's `sftp-server`, since the limit is Dropbear's and does not
+depend on the SFTP server:
+
+| Round trip | 65,536 (Debian, DietPi) | 262,144 | 1,048,576 |
+|---|---|---|---|
+| 1 ms | 40 MiB/s | 122 MiB/s | **<ins>243 MiB/s</ins>** |
+| 5 ms | 11 MiB/s | 33 MiB/s | **<ins>124 MiB/s</ins>** |
+| 20 ms | 3 MiB/s | 9 MiB/s | **<ins>33 MiB/s</ins>** |
+
 ## Performance work in v0.2.2
 
 Three changes from a [performance review](performance-v0.2.0.md) (a fourth, server-side copy,
