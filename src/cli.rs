@@ -5,6 +5,7 @@
 //! ferrisftp [-ehR] [-d start_directory] [-f log_facility] [-l log_level]
 //!           [-P denied_requests] [-p allowed_requests] [-u umask]
 //! ferrisftp -Q requests
+//! ferrisftp -c command   (as a login shell; the command is ignored)
 //! ```
 
 use std::ffi::OsString;
@@ -21,10 +22,12 @@ usage: ferrisftp [-ehR] [-d start_directory] [-f log_facility] [-l log_level]
                  [-P denied_requests] [-p allowed_requests] [-u umask]
        ferrisftp -Q requests
        ferrisftp -V
+       ferrisftp -c command
 
 SFTP server meant to be run by an SSH server as its sftp subsystem.
 It speaks the SFTP protocol on stdin/stdout.
 
+  -c cmd    ignore cmd and serve SFTP, for use as a login shell
   -d dir    start in dir instead of the home directory
             (%d = home directory, %u = user name, ~ expands too)
   -e        log to stderr instead of syslog
@@ -86,6 +89,14 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, UsageE
         };
         for (i, flag) in flags.char_indices() {
             match flag {
+                // As a user's login shell, the SSH server starts us as
+                // `ferrisftp -c "command"`, where the command is the sftp
+                // subsystem or whatever the client asked to run. Like
+                // OpenSSH's sftp-server, ignore the command and all that
+                // follows and serve SFTP: that makes an account that can
+                // do nothing but SFTP. The command must never be run or
+                // read as options, since the client chooses it.
+                'c' => return Ok(Action::Run(opts)),
                 'e' => opts.log.stderr = true,
                 'h' => return Ok(Action::Help),
                 'V' => return Ok(Action::Version),

@@ -319,6 +319,7 @@ keep working.
 | `-l level` | Log level: `QUIET`, `FATAL`, `ERROR` (default), `INFO`, `VERBOSE`, `DEBUG1`–`DEBUG3` |
 | `-f facility` | Syslog facility: `AUTH` (default), `AUTHPRIV`, `DAEMON`, `USER`, `LOCAL0`–`LOCAL7` |
 | `-e` | Log to stderr instead of syslog |
+| `-c command` | Ignore the command and serve SFTP, for use [as a login shell](#sftp-only-accounts) |
 | `-h`, `-V` | Help, version |
 
 Example — a read-only server that starts in a shared directory:
@@ -328,6 +329,21 @@ Subsystem sftp /usr/local/bin/ferrisftp -R -d /srv/share
 ```
 
 Refused requests get a "Permission denied" status.
+
+### SFTP-only accounts
+
+With ferrisftp as its login shell, an account can use SFTP but cannot
+run commands or get a shell, with Dropbear as well as OpenSSH:
+
+```sh
+echo /usr/local/bin/ferrisftp >> /etc/shells
+usermod -s /usr/local/bin/ferrisftp alice
+```
+
+The SSH server then runs `ferrisftp -c "command"`. ferrisftp ignores the
+command, whatever it is, and serves SFTP. The account can still see and
+change every file its user may (ferrisftp has no jail), and port
+forwarding is up to the SSH server's own settings.
 
 ### Logging
 
