@@ -16,7 +16,7 @@ over stdin/stdout. That keeps the code small and the attack surface narrow.
 
 ## Status
 
-Ready for use. [v0.2.5](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.5)
+Ready for use. [v0.2.6](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.6)
 implements everything listed below and has passed every test level,
 including real hardware.
 
@@ -133,21 +133,21 @@ deliberate.
 
 **The release binaries** are static, so they need nothing else on the
 system. Each one is tested in CI under QEMU emulating the oldest CPU it
-supports. Sizes of the [v0.2.5](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.5) release binaries:
+supports. Sizes of the [v0.2.6](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.6) release binaries:
 
-| Binary | Size (v0.2.5) | Tested on |
+| Binary | Size (v0.2.6) | Tested on |
 |---|---|---|
-| `ferrisftp-armv6l` | 464 KB (464,088 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
-| `ferrisftp-armv7l` | 425 KB (425,292 bytes) | Cortex-A7 (Raspberry Pi 2) |
-| `ferrisftp-aarch64` | 456 KB (456,400 bytes) | Cortex-A53 (Raspberry Pi 3) |
+| `ferrisftp-armv6l` | 465 KB (465,136 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
+| `ferrisftp-armv7l` | 426 KB (425,972 bytes) | Cortex-A7 (Raspberry Pi 2) |
+| `ferrisftp-aarch64` | 457 KB (457,352 bytes) | Cortex-A53 (Raspberry Pi 3) |
 | `ferrisftp-x86_64` | 521 KB (520,936 bytes) | x86_64 |
-| `ferrisftp-riscv64` | 447 KB (446,560 bytes) | RV64GC |
+| `ferrisftp-riscv64` | 446 KB (446,384 bytes) | RV64GC |
 
 **Compared with Green End and OpenSSH's sftp-server**, all four measured
 on the v0.2.2 code in the same CI run on x86_64 (Intel Xeon 6975P-C,
-4 CPUs). v0.2.3 to v0.2.5 do not change these figures measurably (their
-fixes, from the reviews, are for 32-bit builds and special cases), and
-their binaries are within 2 KB of v0.2.2's. The OpenSSH `sftp` client starts each server directly, without
+4 CPUs). v0.2.3 to v0.2.6 do not change these figures measurably (they
+bring fixes for 32-bit builds and special cases, and faster hashing on
+ARM), and their binaries are within 2 KB of v0.2.2's. The OpenSSH `sftp` client starts each server directly, without
 an SSH connection, so the server itself is measured; transfers use a
 1 GiB file, median of 5 runs.
 
@@ -177,7 +177,7 @@ release, and all release binaries measured together on one machine:
 All figures, and why there are two views:
 [docs/footprint.md, Over time](docs/footprint.md#over-time).
 
-In v0.2.5 the server is 2,407 lines of Rust (without comments, blanks
+In v0.2.6 the server is 2,407 lines of Rust (without comments, blanks
 and tests). Its dependencies are `libc` and RustCrypto's `sha2`, which
 server-side hashing brought in with v0.2.0.
 
@@ -231,7 +231,7 @@ that path (such as `openssh-sftp-server`), its file is moved aside with
 script again updates ferrisftp.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.5  # a specific release
+curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.6  # a specific release
 curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --uninstall       # undo everything
 ```
 
