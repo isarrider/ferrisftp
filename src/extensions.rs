@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::attrs::FileAttrs;
 use crate::checkfile;
-use crate::handles::Handle;
+use crate::handles::{Handle, max_open_handles};
 use crate::log::Quoted;
 use crate::protocol::*;
 use crate::server::{
@@ -163,7 +163,7 @@ impl Server {
                     .u64(MAX_PACKET_LEN.into())
                     .u64(MAX_READ_LEN.into())
                     .u64(MAX_READ_LEN.into())
-                    .u64(MAX_HANDLES as u64);
+                    .u64(max_open_handles());
                 Ok(w.finish())
             }
             b"expand-path@openssh.com" => {

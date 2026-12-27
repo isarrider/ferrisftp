@@ -33,6 +33,34 @@ pub enum Handle {
     },
 }
 
+/// File descriptors a session needs besides its open handles: stdin,
+/// stdout, stderr and the syslog socket, plus a few that requests open
+/// for a moment (check-file-name, copy-data, user lookups).
+const RESERVED_FDS: u64 = 8;
+
+/// How many handles a client can really have open, for limits@openssh.com:
+/// [`MAX_HANDLES`], or less if the process may not open that many files
+/// (`ulimit -n`). Clients that trust a number that is too high run into
+/// "Too many open files" in the middle of a transfer.
+pub fn max_open_handles() -> u64 {
+    // SAFETY: an all-zero rlimit is a valid value to pass for filling in.
+    let mut lim: libc::rlimit = unsafe { std::mem::zeroed() };
+    // SAFETY: `lim` is a live rlimit the call may write to.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } != 0 {
+        return MAX_HANDLES as u64;
+    }
+    #[allow(clippy::unnecessary_cast)] // rlim_t varies between libc targets
+    handles_for_fd_limit(lim.rlim_cur as u64)
+}
+
+/// [`max_open_handles`] for a given limit of open files. "Unlimited" is a
+/// very large number and needs no special case. Never 0, which in
+/// limits@openssh.com means "no limit is known".
+fn handles_for_fd_limit(fds: u64) -> u64 {
+    fds.saturating_sub(RESERVED_FDS)
+        .clamp(1, MAX_HANDLES as u64)
+}
+
 #[derive(Default)]
 pub struct HandleTable {
     open: HashMap<u32, Handle>,
@@ -91,6 +119,22 @@ mod tests {
             readable: true,
             bytes_read: 0,
             bytes_written: 0,
+        }
+    }
+
+    #[test]
+    fn advertised_handles_respect_the_fd_limit() {
+        // limits@openssh.com always said 512, whatever `ulimit -n` was.
+        let max = MAX_HANDLES as u64;
+        for (fds, want) in [
+            (0, 1),
+            (RESERVED_FDS, 1),
+            (64, 64 - RESERVED_FDS),
+            (256, 256 - RESERVED_FDS),
+            (1024, max),
+            (u64::MAX, max), // unlimited
+        ] {
+            assert_eq!(handles_for_fd_limit(fds), want, "ulimit -n {fds}");
         }
     }
 
