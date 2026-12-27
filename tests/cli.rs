@@ -354,3 +354,37 @@ fn invalid_log_options() {
         assert_eq!(run(args).status.code(), Some(2), "{args:?}");
     }
 }
+
+#[test]
+fn as_a_login_shell_the_command_is_ignored() {
+    // SSH servers start a login shell as `SHELL -c "command"`. The command
+    // comes from the client, so it must neither run nor be read as options.
+    let t = TempDir::new();
+    let mark = t.path("mark");
+    let touch = format!("touch {}", mark.display());
+    for args in [
+        &["-c", "/usr/lib/sftp-server"][..],
+        &["-c", &touch],
+        &["-c", "-h"],
+        &["-c"],
+        &["-c", "x", "-Z", "--no-such-option"],
+    ] {
+        let mut w = Writer::new(SSH_FXP_STAT);
+        w.u32(1).string(b"/");
+        let replies = session(args, vec![w.finish()]);
+        assert_eq!(replies[0].0, SSH_FXP_ATTRS, "{args:?}");
+    }
+    assert!(!mark.exists(), "the command must not be run");
+
+    // Options before -c still count, those after it do not.
+    let mkdir = |dir: &str| {
+        let mut w = Writer::new(SSH_FXP_MKDIR);
+        w.u32(1).string(t.path(dir).as_os_str().as_encoded_bytes());
+        w.u32(0);
+        w.finish()
+    };
+    let replies = session(&["-R", "-c", "x"], vec![mkdir("a")]);
+    assert_eq!(status(&replies[0]), SSH_FX_PERMISSION_DENIED);
+    let replies = session(&["-c", "x", "-R"], vec![mkdir("b")]);
+    assert_eq!(status(&replies[0]), SSH_FX_OK);
+}
