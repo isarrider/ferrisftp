@@ -41,6 +41,8 @@ pub enum Error {
     TooManyBlocks,
     /// Not a regular file; hashing a device or FIFO could block forever.
     NotRegularFile,
+    /// The file reports size 0 but has content, like the files in /proc.
+    UnknownSize,
     Io(io::Error),
     /// The caller's `cancelled` said to stop.
     Cancelled,
@@ -86,6 +88,9 @@ pub fn hash_unless(
         return Err(Error::NotRegularFile);
     }
     let size = meta.len();
+    if size == 0 && !is_really_empty(file)? {
+        return Err(Error::UnknownSize);
+    }
     let end = if length == 0 {
         size
     } else {
@@ -147,6 +152,24 @@ pub fn hash_unless(
         out.extend_from_slice(&hasher.finalize());
     }
     Ok(out)
+}
+
+/// Whether a file that reports size 0 really has no content.
+///
+/// Files in /proc and some FUSE file systems make their content up while
+/// it is read, so they report size 0. Hashing up to that size gave the
+/// SHA-256 of nothing for them, a wrong result that looked like a right
+/// one (v0.2.4 code review, finding 4). They are refused rather than read
+/// to their end, because some have none (e.g. the kernel's trace_pipe),
+/// and most change with every read, so a hash would be of little use.
+fn is_really_empty(file: &File) -> io::Result<bool> {
+    loop {
+        match file.read_at(&mut [0u8; 1], 0) {
+            Ok(n) => return Ok(n == 0),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Length of the read buffer for hashing `range` bytes: one CHUNK, or

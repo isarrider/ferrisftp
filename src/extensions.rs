@@ -597,6 +597,9 @@ fn check_file(
             checkfile::Error::TooManyBlocks => {
                 Status::new(SSH_FX_FAILURE, "Too many blocks for one reply")
             }
+            checkfile::Error::UnknownSize => {
+                Status::new(SSH_FX_FAILURE, "File does not report its size")
+            }
             checkfile::Error::NotRegularFile => Status::new(SSH_FX_FAILURE, "Not a regular file"),
             // A handle opened without read access.
             checkfile::Error::Io(e) if e.raw_os_error() == Some(libc::EBADF) => {

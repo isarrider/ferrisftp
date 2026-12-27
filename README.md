@@ -367,7 +367,9 @@ writing to an SD card.
 - One hash for the whole range, or one per block (at least 256 bytes),
   up to what fits in one 256 KiB reply.
 - Only regular files; directories, devices and FIFOs are refused, and
-  a FIFO cannot block the request.
+  a FIFO cannot block the request. So are files that do not report their
+  size, such as those in `/proc`, instead of returning the hash of an
+  empty file.
 - Hashing only reads, so it also works in read-only mode (`-R`). The
   request names for `-p` / `-P` are `check-file-name`,
   `check-file-handle` and `check-file`.

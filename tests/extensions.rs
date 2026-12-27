@@ -681,3 +681,43 @@ fn check_file_refuses_write_only_handle_on_empty_file() {
     let (alg, _) = check_file_reply(&r, false);
     assert_eq!(alg, "sha256");
 }
+
+#[test]
+fn check_file_refuses_files_of_unknown_size() {
+    // /proc files report size 0 but have content. check-file returned the
+    // SHA-256 of zero bytes for them, without an error.
+    use sha2::Digest;
+    let mut c = Client::new();
+    let h = c
+        .open(
+            Path::new("/proc/version"),
+            SSH_FXF_READ,
+            FileAttrs::default(),
+        )
+        .handle();
+    let by_name = c.ext("check-file-name", |w| {
+        w.string(b"/proc/version")
+            .string(b"sha256")
+            .u64(0)
+            .u64(0)
+            .u32(0);
+    });
+    assert_eq!(by_name.status(), SSH_FX_FAILURE);
+    let by_handle = c.ext("check-file-handle", |w| {
+        w.string(&h).string(b"sha256").u64(0).u64(0).u32(0);
+    });
+    assert_eq!(by_handle.status(), SSH_FX_FAILURE);
+
+    // A file that really is empty still has a hash.
+    let t = TempDir::new();
+    fs::write(t.path("empty"), b"").unwrap();
+    let r = c.ext("check-file-name", |w| {
+        w.string(bytes(&t.path("empty")))
+            .string(b"sha256")
+            .u64(0)
+            .u64(0)
+            .u32(0);
+    });
+    let (_, hash) = check_file_reply(&r, false);
+    assert_eq!(hash, sha2::Sha256::digest(b"").to_vec());
+}
