@@ -256,6 +256,9 @@ supports, with the full test suite and an OpenSSH client session.
 cargo build --release
 ```
 
+This needs Rust 1.85 or later, the version Debian 13 (Trixie) ships; CI
+builds and tests with exactly that version too.
+
 Static binaries for other architectures need only the Rust target, since
 Rust ships musl and links with its own `rust-lld`:
 

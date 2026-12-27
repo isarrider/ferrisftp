@@ -129,7 +129,8 @@ fn replies_before_a_fatal_error_are_delivered() {
 fn fatal_error_does_not_wait_for_open_input() {
     // The client keeps the stream open after sending a fatal request. The
     // server must end the session instead of blocking on the next read.
-    let (reader, mut writer) = std::io::pipe().unwrap();
+    // A socket pair rather than std::io::pipe, which needs Rust 1.87.
+    let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
     writer.write_all(&init_packet()).unwrap();
     writer.write_all(&init_packet()).unwrap();
 
