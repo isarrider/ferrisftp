@@ -1,6 +1,6 @@
 # Footprint
 
-Size and resource use of ferrisftp [v0.2.5](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.5), compared with Green End SFTP
+Size and resource use of ferrisftp [v0.2.6](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.6), compared with Green End SFTP
 Server (Ubuntu's `gesftpserver` 2) and OpenSSH's `sftp-server` 9.6p1.
 
 ## Test setup
@@ -10,10 +10,10 @@ Server (Ubuntu's `gesftpserver` 2) and OpenSSH's `sftp-server` 9.6p1.
   runner: Ubuntu 24.04, x86_64, Intel Xeon 6975P-C, 4 CPUs. Files are in
   the page cache. That run was of the v0.2.2 code before the
   [server-side copy](#server-side-copy) change, which none of the
-  measured operations use. v0.2.3 to v0.2.5 do not change them measurably
-  (their fixes, from the [reviews](review-v0.2.4.md), are for 32-bit
-  builds and special cases), so the tables are of v0.2.2; the binary
-  sizes and code size are those of v0.2.5.
+  measured operations use. v0.2.3 to v0.2.6 do not change them measurably
+  (they bring fixes from the [reviews](review-v0.2.4.md), for 32-bit
+  builds and special cases, and [faster hashing on ARM](#sha-256-on-arm-v026)), so the tables are of v0.2.2; the binary
+  sizes and code size are those of v0.2.6.
 - GitHub assigns different runner hardware from run to run, so absolute
   speeds are only comparable within one table. Earlier versions were
   measured on an AMD EPYC 7763 runner, which explains most of the
@@ -61,6 +61,7 @@ interleaves them (see [Over time](#over-time)).
 | v0.2.3 | 2,251 | 83 | fixes from the [v0.2.2 review](review-v0.2.2.md): large files on 32-bit glibc, empty WRITE, copy-data counters |
 | v0.2.4 | 2,276 | 91 | fixes from the [v0.2.3 review](review-v0.2.3.md) and its [follow-up](review-v0.2.3-main.md): copy-data limits, check-file past 4 GiB on 32-bit, `~//` paths, install.sh |
 | v0.2.5 | 2,407 | 101 | fixes from the [v0.2.4 review](review-v0.2.4.md): same-file copies, stopping when the client is gone, Rust 1.85, `-c` option, `/proc` files, dates after 2038, large groups, handle limit |
+| v0.2.6 | 2,407 | 101 | SHA-256 with the CPU's instructions on 64-bit ARM ([below](#sha-256-on-arm-v026)); `measure-board.sh` for measuring a real board |
 
 For comparison, Green End's repository has about 8,000 lines of C,
 though that also includes its own SFTP client used for testing.
@@ -72,23 +73,23 @@ Largest modules: `server.rs` (723 lines, all v3 requests),
 ## Binary size
 
 The release binaries are statically linked against musl. Sizes of the
-[v0.2.5](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.5) release binaries, and the change from v0.2.4 (up
-to 1.5 KB smaller, despite the added fixes) and from v0.1.0:
+[v0.2.6](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.6) release binaries, and the change from v0.2.5
+(`sha2` 0.11, about 1 KB more on ARM) and from v0.1.0:
 
-| Release binary | Size | vs. v0.2.4 | vs. v0.1.0 |
+| Release binary | Size | vs. v0.2.5 | vs. v0.1.0 |
 |---|---|---|---|
-| `ferrisftp-armv6l` | 464 KB (464,088 bytes) | −328 bytes | +18 KB |
-| `ferrisftp-armv7l` | 425 KB (425,292 bytes) | −688 bytes | +17 KB |
-| `ferrisftp-aarch64` | 456 KB (456,400 bytes) | −1,472 bytes | +15 KB |
+| `ferrisftp-armv6l` | 465 KB (465,136 bytes) | +1,048 bytes | +19 KB |
+| `ferrisftp-armv7l` | 426 KB (425,972 bytes) | +680 bytes | +18 KB |
+| `ferrisftp-aarch64` | 457 KB (457,352 bytes) | +952 bytes | +16 KB |
 | `ferrisftp-x86_64` | 521 KB (520,936 bytes) | ±0 | +25 KB |
-| `ferrisftp-riscv64` | 447 KB (446,560 bytes) | −1,024 bytes | +20 KB |
+| `ferrisftp-riscv64` | 446 KB (446,384 bytes) | −176 bytes | +20 KB |
 
 On x86_64, compared with the dynamically linked servers:
 
 | | Size | Links against |
 |---|---|---|
-| ferrisftp v0.2.5 release (static) | 521 KB | nothing |
-| ferrisftp v0.2.5 from source (glibc) | 405 KB | libc, libgcc_s |
+| ferrisftp v0.2.6 release (static) | 521 KB | nothing |
+| ferrisftp v0.2.6 from source (glibc) | 405 KB | libc, libgcc_s |
 | Green End | **<ins>84 KB</ins>** | libc |
 | OpenSSH sftp-server | 88 KB | libc |
 
@@ -425,9 +426,10 @@ simpler than glibc's; v0.2.2 copies once, and the gap is gone. What
 the releases brought, briefly: v0.2.0 server-side hashing, v0.2.1
 robustness fixes, v0.2.2 the [performance work](#performance-work-in-v022)
 from the [performance review](performance-v0.2.0.md), v0.2.3 to v0.2.5
-the fixes from the [later reviews](review-v0.2.4.md). They have no
-columns of their own: none of their changes affect what these tables
-measure.
+the fixes from the [later reviews](review-v0.2.4.md), v0.2.6 [faster
+hashing on 64-bit ARM](#sha-256-on-arm-v026). These four have no columns
+of their own: none of their changes affect what these tables, measured
+on x86_64, show.
 
 ## Why it is single-threaded
 
