@@ -72,6 +72,38 @@ jobs:
       - run: cargo build --release --locked
       - run: cargo test --locked
 
+  sha-instructions:
+    # check-file must use the CPU's SHA instructions where there are any.
+    # A build that does not is just as correct, only several times slower,
+    # so no other test notices: up to v0.2.5, ferrisftp never used them on
+    # ARM although its documentation said so. This compares the normal
+    # build with one that is told to use portable code. The runners' CPUs
+    # have SHA instructions, which make hashing 3.7 times (ARM) and 5 times
+    # (x86_64) as fast, so asking for twice leaves room for noise.
+    name: hashing uses the CPU's SHA instructions (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked
+      - name: Build with portable SHA-256 for comparison
+        run: cargo build --release --locked --target-dir target/portable
+        env:
+          RUSTFLAGS: --cfg sha2_backend="soft"
+      - name: Compare
+        run: |
+          grep -qwE 'sha2|sha_ni' /proc/cpuinfo || { echo "no SHA instructions here, nothing to compare"; exit 0; }
+          head -c 512M /dev/urandom > /tmp/data
+          speed() { python3 -I scripts/checkfile_bench.py "$1/release/ferrisftp" /tmp/data | cut -d ' ' -f 1; }
+          portable=$(speed target/portable)
+          normal=$(speed target)
+          echo "portable code: $portable MiB/s, this build: $normal MiB/s"
+          [ "$normal" -ge $((2 * portable)) ]
+
   fuzz:
     runs-on: ubuntu-latest
     steps:
