@@ -1,7 +1,7 @@
 #!/bin/bash
 # Measure, on a real board, how much CPU time Dropbear and ferrisftp each
-# use for an SFTP transfer, how fast it is with each cipher, and how fast
-# ferrisftp hashes files there.
+# use for an SFTP transfer, how fast it is with each cipher and with other
+# receive windows of Dropbear, and how fast ferrisftp hashes files there.
 #
 # usage (as root): measure-board.sh
 #
@@ -60,6 +60,21 @@ SIZE_MIB=${SIZE_MIB:-512}
 [ "$SIZE_MIB" -le "$shm" ] || SIZE_MIB=$shm
 [ "$SIZE_MIB" -ge 16 ] || die "not enough free memory"
 
+# The receive window: how much data a client may send before it has to wait
+# for Dropbear to ask for more. A small one slows down uploads. Debian and
+# DietPi set it in /etc/default/dropbear; Dropbear's own default is 24576.
+# The transfers below use the window of the board's real SSH server.
+real_window() {
+    local w=
+    # The option of a running Dropbear counts most.
+    w=$(pgrep -a dropbear | grep -oE -- '-W *[0-9]+' | grep -oE '[0-9]+' | head -n 1 || true)
+    if [ -z "$w" ] && [ -r /etc/default/dropbear ]; then
+        w=$(sed -nE 's/^[^#]*DROPBEAR_RECEIVE_WINDOW="?([0-9]+).*/\1/p' /etc/default/dropbear | tail -n 1)
+    fi
+    echo "${w:-24576}"
+}
+WINDOW=$(real_window)
+
 # --- set up ---------------------------------------------------------------
 
 WORK=$(mktemp -d /dev/shm/ferrisbench.XXXXXX)
@@ -86,11 +101,21 @@ chown -R "$USER_NAME" "$HOME_DIR"
 chmod 700 "$HOME_DIR" "$HOME_DIR/.ssh"
 
 dropbearkey -t ed25519 -f "$WORK/host" > /dev/null 2>&1
-# -s: no password logins.
-dropbear -F -E -s -p "127.0.0.1:$PORT" -r "$WORK/host" -P "$WORK/pid" 2> "$WORK/log" &
-LISTENER=$!
-sleep 1
-kill -0 "$LISTENER" 2> /dev/null || { cat "$WORK/log"; die "the test Dropbear did not start"; }
+# start_dropbear WINDOW [COMMAND...]: (re)start the test Dropbear with that
+# receive window, through COMMAND if given. -s: no password logins.
+start_dropbear() {
+    local window=$1
+    shift
+    if [ -n "$LISTENER" ]; then
+        kill "$LISTENER" 2> /dev/null || true
+        wait "$LISTENER" 2> /dev/null || true
+    fi
+    "$@" dropbear -F -E -s -W "$window" -p "127.0.0.1:$PORT" -r "$WORK/host" -P "$WORK/pid" 2> "$WORK/log" &
+    LISTENER=$!
+    sleep 1
+    kill -0 "$LISTENER" 2> /dev/null || { cat "$WORK/log"; die "the test Dropbear did not start"; }
+}
+start_dropbear "$WINDOW"
 
 # --- measuring ------------------------------------------------------------
 
@@ -172,6 +197,7 @@ echo "max MHz:  $(cat /sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_max_freq 2> /
 echo "crypto:   $(grep -m 1 -E '^(Features|flags)' /proc/cpuinfo | tr ' ' '\n' | grep -xE 'aes|pmull|sha1|sha2|sha_ni|vaes' | tr '\n' ' ')"
 echo "servers:  $(dropbear -V 2>&1 | head -n 1), $VERSION"
 echo "client:   $(ssh -V 2>&1)"
+echo "window:   $WINDOW bytes (receive window of this board's SSH server)"
 echo "test:     $SIZE_MIB MiB in RAM, median of $RUNS runs, client on the same board"
 echo
 echo "CPU time in seconds per GiB transferred:"
@@ -187,7 +213,7 @@ for cipher in $CIPHERS; do
             transfer "$cipher" "$op" >> "$WORK/rows" || { ok=0; break; }
         done
         if [ $ok = 0 ]; then
-            echo "| $cipher | - | not available: $(head -n 1 "$WORK/err" | tr '|' ' ' | cut -c 1-60) | | | |"
+            echo "| $cipher | - | not available: $(head -n 1 "$WORK/err" | tr -d '\r' | tr '|' ' ' | cut -c 1-60) | | | |"
             break
         fi
         worked=1
@@ -202,6 +228,42 @@ for cipher in $CIPHERS; do
     done
 done
 [ $worked = 1 ] || { cat "$WORK/log"; die "no transfer worked"; }
+
+# Uploads with other receive windows, and with Dropbear on the fastest
+# cores only. The latter shows whether the scheduler or the CPU frequency
+# is what holds a slow upload back, rather than the window.
+echo
+echo "Uploads with the first cipher, by receive window:"
+echo
+echo "| Receive window | Speed | Dropbear | ferrisftp |"
+echo "|---|---|---|---|"
+cipher=${CIPHERS%% *}
+upload_row() { # upload_row LABEL WINDOW [COMMAND...]
+    local label=$1
+    shift
+    start_dropbear "$@"
+    : > "$WORK/rows"
+    for _ in $(seq "$RUNS"); do
+        transfer "$cipher" put >> "$WORK/rows" || { echo "| $label | failed | | |"; return 0; }
+    done
+    echo "| $label | $(median 1 < "$WORK/rows") MiB/s | $(median 2 < "$WORK/rows") s | $(median 3 < "$WORK/rows") s |"
+}
+for w in 24576 65536 262144 1048576; do
+    upload_row "$w" "$w"
+done
+# The cores with the highest maximum frequency, if they are not all alike.
+fast=$(for c in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
+    [ -r "$c" ] || continue
+    n=${c#*/cpu/cpu}
+    echo "$(cat "$c") ${n%%/*}"
+done | awk '{f[$2] = $1; if ($1 > max) max = $1}
+            END {for (n in f) if (f[n] == max) {l = l s n; s = ","} else slow = 1
+                 if (slow) print l}')
+if [ -n "$fast" ] && command -v taskset > /dev/null; then
+    upload_row "24576, Dropbear on fast cores ($fast)" 24576 taskset -c "$fast"
+    upload_row "1048576, Dropbear on fast cores ($fast)" 1048576 taskset -c "$fast"
+fi
+
 echo
 echo "ferrisftp memory during transfers: peak RSS $peak KiB, own memory $anon KiB"
 
