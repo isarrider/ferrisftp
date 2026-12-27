@@ -16,7 +16,7 @@ over stdin/stdout. That keeps the code small and the attack surface narrow.
 
 ## Status
 
-Ready for use. [v0.2.4](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.4)
+Ready for use. [v0.2.5](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.5)
 implements everything listed below and has passed every test level,
 including real hardware.
 
@@ -42,7 +42,7 @@ Implemented:
 
 Tested:
 
-- **Unit and integration tests**: 91 tests covering every request, the
+- **Unit and integration tests**: 101 tests covering every request, the
   extensions, the command-line options and logging, plus two fuzz
   targets.
 - **Every release binary on its oldest CPU**: CI runs the full test
@@ -86,13 +86,19 @@ Tested:
   `armv7l`) returned a wrong SHA-256 from `check-file` for ranges of
   exactly 4 GiB, 8 GiB and so on, plus four smaller issues, all fixed
   in v0.2.4 (see the [review with our assessment](docs/review-v0.2.3-main.md)).
+- **Fifth review**: Claude reviewed the whole code of v0.2.4 and found
+  eight issues, all fixed in v0.2.5. The most important: a copy within
+  one file could still fill the disk, and hashing or copying a large file
+  went on after the client had disconnected (see the
+  [review](docs/review-v0.2.4.md)).
 
 ### Robustness
 
 Each SFTP session runs as the logged-in user, one process per session,
 so only a logged-in user could cause the cases below, and they affected
 that user's own session, except that a full disk affects everyone on
-it. The first four are fixed in v0.2.1, the rest in v0.2.4:
+it. The first four are fixed in v0.2.1, the next three in v0.2.4, the
+rest in v0.2.5:
 
 | Finding | Before | Now |
 |---|---|---|
@@ -103,11 +109,16 @@ it. The first four are fixed in v0.2.1, the rest in v0.2.4:
 | `copy-data` from a device such as `/dev/zero` "until end of file" | session busy at 100 % CPU forever, even after the client disconnected | refused at once: "Not a regular file" |
 | `copy-data` of a file onto its own end through a second handle, a hard link or appending | file grew until the disk was full | refused: "Overlapping copy" |
 | `check-file` on the 32-bit release binaries (`armv6l`, `armv7l`) for a range of exactly 4 GiB, 8 GiB, ... | SHA-256 of zero bytes; just past such a size, one read per byte or so | correct hash, read in 64 KiB pieces |
+| `copy-data` within one file, from a range reaching past its end | copy went on through zeros it created itself, until the disk was full | stops at the file's original end |
+| Client disconnects while a large file is hashed or copied | server went on to the end of the file | stops within 4 MiB (hashing) or 64 MiB (copying) |
+| `check-file` on files that report no size, such as those in `/proc` | hash of zero bytes | "File does not report its size" |
+| Dates after 2038 on the 32-bit release binaries | wrong date (1928 instead of 2065), reported as success | refused, nothing is changed |
 
 Details, ratings and the original reports:
 [docs/audit-v0.2.0.md](docs/audit-v0.2.0.md),
-[docs/review-v0.2.3.md](docs/review-v0.2.3.md) and
-[docs/review-v0.2.3-main.md](docs/review-v0.2.3-main.md).
+[docs/review-v0.2.3.md](docs/review-v0.2.3.md),
+[docs/review-v0.2.3-main.md](docs/review-v0.2.3-main.md) and
+[docs/review-v0.2.4.md](docs/review-v0.2.4.md).
 
 Every reply is now at most 256 KiB, the limit advertised in
 `limits@openssh.com`: handlers bound their own replies, and a final
@@ -122,21 +133,21 @@ deliberate.
 
 **The release binaries** are static, so they need nothing else on the
 system. Each one is tested in CI under QEMU emulating the oldest CPU it
-supports. Sizes of the [v0.2.4](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.4) release binaries:
+supports. Sizes of the [v0.2.5](https://github.com/isarrider/ferrisftp/releases/tag/v0.2.5) release binaries:
 
-| Binary | Size (v0.2.4) | Tested on |
+| Binary | Size (v0.2.5) | Tested on |
 |---|---|---|
-| `ferrisftp-armv6l` | 464 KB (464,416 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
-| `ferrisftp-armv7l` | 426 KB (425,980 bytes) | Cortex-A7 (Raspberry Pi 2) |
-| `ferrisftp-aarch64` | 458 KB (457,872 bytes) | Cortex-A53 (Raspberry Pi 3) |
+| `ferrisftp-armv6l` | 464 KB (464,088 bytes) | ARM1176 (Raspberry Pi 1, Zero) |
+| `ferrisftp-armv7l` | 425 KB (425,292 bytes) | Cortex-A7 (Raspberry Pi 2) |
+| `ferrisftp-aarch64` | 456 KB (456,400 bytes) | Cortex-A53 (Raspberry Pi 3) |
 | `ferrisftp-x86_64` | 521 KB (520,936 bytes) | x86_64 |
-| `ferrisftp-riscv64` | 448 KB (447,584 bytes) | RV64GC |
+| `ferrisftp-riscv64` | 447 KB (446,560 bytes) | RV64GC |
 
 **Compared with Green End and OpenSSH's sftp-server**, all four measured
 on the v0.2.2 code in the same CI run on x86_64 (Intel Xeon 6975P-C,
-4 CPUs). v0.2.3 and v0.2.4 change nothing these figures measure (their
-fixes, from the reviews, are for 32-bit builds and rare edge cases),
-and their binaries are within 2 KB of v0.2.2's. The OpenSSH `sftp` client starts each server directly, without
+4 CPUs). v0.2.3 to v0.2.5 do not change these figures measurably (their
+fixes, from the reviews, are for 32-bit builds and special cases), and
+their binaries are within 2 KB of v0.2.2's. The OpenSSH `sftp` client starts each server directly, without
 an SSH connection, so the server itself is measured; transfers use a
 1 GiB file, median of 5 runs.
 
@@ -166,7 +177,7 @@ release, and all release binaries measured together on one machine:
 All figures, and why there are two views:
 [docs/footprint.md, Over time](docs/footprint.md#over-time).
 
-In v0.2.4 the server is 2,276 lines of Rust (without comments, blanks
+In v0.2.5 the server is 2,407 lines of Rust (without comments, blanks
 and tests). Its dependencies are `libc` and RustCrypto's `sha2`, which
 server-side hashing brought in with v0.2.0.
 
@@ -219,7 +230,7 @@ that path (such as `openssh-sftp-server`), its file is moved aside with
 script again updates ferrisftp.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.4  # a specific release
+curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --version v0.2.5  # a specific release
 curl -fsSL https://raw.githubusercontent.com/isarrider/ferrisftp/main/scripts/install.sh | sh -s -- --uninstall       # undo everything
 ```
 
