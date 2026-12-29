@@ -233,18 +233,45 @@ receive window helps as much as before.
 
 ### Receive window and latency
 
-On the board itself there is no latency. To see its effect, uploads of a
-30 MB file on an x86_64 VM went through a small proxy that delays every
-byte by half the round-trip time in each direction. Dropbear 2025.89,
-OpenSSH client, median of 3, connection setup subtracted. The SFTP server
-was OpenSSH's `sftp-server`, since the limit is Dropbear's and does not
-depend on the SFTP server:
+On the board itself there is no latency. To see its effect, transfers on
+an x86_64 VM went through a small proxy that delays every byte by half
+the round-trip time in each direction. Dropbear 2025.89, OpenSSH client,
+100 MB per transfer (30 MB for the slowest ones), connection setup
+subtracted, median of 3. ferrisftp v0.2.6 and OpenSSH's `sftp-server`
+took turns, in MiB/s.
 
-| Round trip | 65,536 (Debian, DietPi) | 262,144 | 1,048,576 |
-|---|---|---|---|
-| 1 ms | 40 MiB/s | 122 MiB/s | **<ins>243 MiB/s</ins>** |
-| 5 ms | 11 MiB/s | 33 MiB/s | **<ins>124 MiB/s</ins>** |
-| 20 ms | 3 MiB/s | 9 MiB/s | **<ins>33 MiB/s</ins>** |
+Uploads, ferrisftp / OpenSSH, by Dropbear's receive window:
+
+| Round trip | 65,536 (Debian, DietPi) | 262,144 | 1,048,576 | 2,097,152 |
+|---|---|---|---|---|
+| none | 171 / 173 | 191 / 208 | 192 / 199 | 196 / 194 |
+| 1 ms | 32 / 33 | 104 / 109 | 193 / 199 | 201 / 192 |
+| 5 ms | 10 / 11 | 31 / 32 | 114 / 116 | **<ins>190 / 195</ins>** |
+| 20 ms | 3 / 3 | 9 / 9 | 33 / 33 | **<ins>64 / 64</ins>** |
+
+Downloads, where the client's window counts and not Dropbear's:
+
+| Round trip | ferrisftp | OpenSSH |
+|---|---|---|
+| none | 171 | 177 |
+| 1 ms | 179 | 158 |
+| 5 ms | 160 | 146 |
+| 20 ms | 84 | 83 |
+
+The SFTP server makes no clear difference: at 20 ms both are the same,
+and the larger differences go both ways and are mostly within the spread
+between runs. The window is what limits uploads. 2 MiB is also the
+default window of OpenSSH's server.
+
+A larger window costs memory only once it is used. Own memory of
+Dropbear's session process after an upload of 286 MiB (Dropbear 2025.89,
+x86_64): 332 KiB with 65,536, 1,320 KiB with 1,048,576 and 2,320 KiB with
+2,097,152.
+
+The largest window Dropbear accepts is 1 MiB up to version 2020.81
+(Debian 11) and 10 MiB in 2022.83 (Debian 12) and newer. With a larger
+value, 2020.81 exits with `Bad recv window` instead of starting, while
+newer versions use their maximum.
 
 ## Performance work in v0.2.2
 
