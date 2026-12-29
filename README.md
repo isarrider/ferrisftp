@@ -249,19 +249,31 @@ Measured on a Rock 5C with
   before it has to wait for Dropbear. Debian and DietPi set 64 KB. With
   1 MB, uploads went from 108 to 165 MiB/s on the board itself. The
   longer the way to the client, the more it matters, since at most one
-  window fits into each round trip: with a simulated 5 ms, uploads went
-  from 11 to 124 MiB/s, and with 20 ms (VPN, internet) from 3 to 33 MiB/s
-  ([measurements](docs/footprint.md#receive-window-and-latency)). To
-  change it, as root:
+  window fits into each round trip. Uploads with simulated latency
+  ([measurements](docs/footprint.md#receive-window-and-latency)):
+
+  | Round trip | 64 KB | 1 MB | 2 MB |
+  |---|---|---|---|
+  | 5 ms | 10 MiB/s | 114 MiB/s | 190 MiB/s |
+  | 20 ms (VPN, internet) | 3 MiB/s | 33 MiB/s | 64 MiB/s |
+
+  2 MB is also what OpenSSH's server uses. To set it, as root, on
+  Debian 12 (Bookworm) or newer:
 
   ```sh
-  echo 'DROPBEAR_RECEIVE_WINDOW=1048576' >> /etc/default/dropbear
+  dropbear -V   # must be v2022.83 or newer, see below
+  echo 'DROPBEAR_RECEIVE_WINDOW=2097152' >> /etc/default/dropbear
   systemctl restart dropbear
   ```
 
-  Dropbear may then use up to about 1 MB more memory per connection. Its
-  own default without that setting is 24 KB, which made uploads on the
-  board crawl at 12 MiB/s.
+  **On Debian 11 (Dropbear 2020.81) and older, use at most `1048576`
+  (1 MB):** with a larger value, Dropbear does not start, and you could
+  no longer log in. In any case, keep your session open until a second
+  login works.
+
+  Dropbear may then use up to about 2 MB more memory per upload. Its own
+  default without that setting is 24 KB, which made uploads on the board
+  crawl at 12 MiB/s.
 - **Cipher.** ChaCha20-Poly1305 was more than twice as fast as AES there
   (downloads 141 against 53 to 59 MiB/s), since Dropbear does not use the
   CPU's AES instructions. OpenSSH clients choose it by themselves; in
